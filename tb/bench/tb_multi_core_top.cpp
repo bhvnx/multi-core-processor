@@ -127,10 +127,10 @@ static void load_isram(int core, const uint32_t *prog, int n) {
 // Reset
 // ---------------------------------------------------------------------------
 static void do_reset(int cycles = 4) {
-    dut->resetn = 0;
-    dut->irq    = 0;
+    dut->resetn  = 0;
+    dut->uart_rx = 1;   // UART RX idles high
     for (int i = 0; i < cycles; i++) tick();
-    dut->resetn = 1;
+    dut->resetn  = 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -678,13 +678,15 @@ static void tc3_2() {
 // ---------------------------------------------------------------------------
 // TC-4.0 — ADDR_WRAP_ONE_PAST_END
 //
-// With DSRAM_AWIDTH=14, the word address is mem_addr[15:2].
-// 0x0001_0000[15:2] = 0x0000, so it aliases to word 0 (byte addr 0x0000).
+// The DSRAM window is addr[31:16]==0 (0x0000_0000..0x0000_FFFF).
+// A write to 0x0001_0000 (addr[31:16]=0x0001) falls OUTSIDE that window and is
+// routed to the unmapped handler (zero-latency ACK, nothing written to DSRAM).
+// SRAM address truncation is never exercised; the addr_decoder is the range gate.
 //
 // Core 0 program:
 //   1. sw 0x12345678 → 0x0000_0000   (in-range, word 0)
-//   2. sw 0xDEADBEEF → 0x0001_0000   (out-of-range; aliases to word 0, overwrites)
-//   3. lw x4, 0(x0) → DATA_C0        (read-back from word 0; must be 0xDEADBEEF)
+//   2. sw 0xDEADBEEF → 0x0001_0000   (out-of-range; blocked by addr decoder)
+//   3. lw x4, 0(x0) → DATA_C0        (read-back from word 0; must be 0x12345678)
 //   4. DONE_C0 = 0xD0, spin
 //
 // RV32I encodings (verified):
@@ -746,48 +748,46 @@ static void tc4_0() {
     }
 
     check(done_ok,                         "DONE_C0 = 0xD0 (no hang on out-of-range write)");
-    check(dsram_rd(DATA_C0) == 0xDEADBEEF, "DATA_C0 = 0xDEADBEEF (aliased write overwrote word 0)");
+    check(dsram_rd(DATA_C0) == 0x12345678, "DATA_C0 = 0x12345678 (write to 0x10000 blocked by addr decoder; word 0 unchanged)");
     check(!trap_seen,                       "no trap (word-aligned, no misalign)");
 }
 
 // ---------------------------------------------------------------------------
-// TC-4.1 — ADDR_WRAP_MAX_WORD_ALIGNED
+// TC-4.1 — LAST_WORD_ADDRESSABLE
 //
-// With DSRAM_AWIDTH=14:
-//   alias = 0xFFFF_FFFC & ((1<<16)-4) = 0xFFFF_FFFC & 0xFFFC = 0xFFFC  (word 0x3FFF)
+// With DSRAM_AWIDTH=14 the last valid word is at byte address 0xFFFC (word 0x3FFF).
+// Verify it is writable and readable via the normal bus path.
 //
 // Core 0 program:
 //   1. Load 0xCAFECAFE into x1.
-//   2. addi x2, x0, -4  → x2 = 0xFFFF_FFFC  (-4 fits in a sign-ext 12-bit imm)
-//   3. sw x1, 0(x2)     → write to 0xFFFF_FFFC (aliases to word 0x3FFF = 0xFFFC)
-//   4. lui x3,0x10; addi x3,x3,-4 → x3 = 0xFFFC (alias byte address)
-//   5. lw x4, 0(x3)     → read back from 0xFFFC; must be 0xCAFECAFE
-//   6. DATA_C0 = x4, DONE_C0 = 0xD1, spin.
+//   2. lui x3,0x10; addi x3,x3,-4 → x3 = 0xFFFC (last valid DSRAM word, in-range)
+//   3. sw x1, 0(x3)   → write 0xCAFECAFE to 0xFFFC
+//   4. lw x4, 0(x3)   → read back; must be 0xCAFECAFE
+//   5. DATA_C0 = x4, DONE_C0 = 0xD1, spin.
 //
 // RV32I encodings (verified):
 //   lui  x1, 0xCAFED  → 0xCAFED0B7   (x1 = 0xCAFED000; 0xAFE<0 → lui += 1)
 //   addi x1, x1, 0xAFE→ 0xAFE08093   (x1 = 0xCAFECAFE)
-//   addi x2, x0, -4   → 0xFFC00113   (x2 = 0xFFFF_FFFC; imm 0xFFC = -4 sign-ext)
-//   sw   x1, 0(x2)    → 0x00112023
 //   lui  x3, 0x10     → 0x000101B7   (x3 = 0x10000)
-//   addi x3, x3, -4   → 0xFFC18193   (x3 = 0xFFFC = alias address)
+//   addi x3, x3, -4   → 0xFFC18193   (x3 = 0xFFFC)
+//   sw   x1, 0(x3)    → 0x0011A023
 //   lw   x4, 0(x3)    → 0x0001A203   (x4 = mem[0xFFFC])
+//   addi x5, x0, 0x100→ 0x10000293   (x5 = DATA_C0)
 //   addi x7, x0, 0xD1 → 0x0D100393   (sentinel)
 // ---------------------------------------------------------------------------
 static void tc4_1() {
     tc_begin("TC-4.1");
-    printf("\n--- TC-4.1: ADDR_WRAP_MAX_WORD_ALIGNED ---\n");
+    printf("\n--- TC-4.1: LAST_WORD_ADDRESSABLE ---\n");
 
-    // alias = 0xFFFFFFFC & ((1<<(DSRAM_AWIDTH+2))-4) = 0xFFFFFFFC & 0xFFFC = 0xFFFC
-    static constexpr uint32_t ALIAS_MAX = 0xFFFFFFFC & ((1u << (14 + 2)) - 4u);
+    // Last valid DSRAM word: byte address 0xFFFC (word 0x3FFF)
+    static constexpr uint32_t ALIAS_MAX = 0xFFFFFFFC & ((1u << (14 + 2)) - 4u);  // = 0xFFFC
 
     static const uint32_t prog0[] = {
         0xCAFED0B7,  // lui  x1, 0xCAFED     x1 = 0xCAFED000
         0xAFE08093,  // addi x1, x1, 0xAFE   x1 = 0xCAFECAFE
-        0xFFC00113,  // addi x2, x0, -4      x2 = 0xFFFF_FFFC
-        0x00112023,  // sw   x1, 0(x2)       mem[0xFFFF_FFFC] = 0xCAFECAFE → word 0x3FFF
         0x000101B7,  // lui  x3, 0x10        x3 = 0x10000
-        0xFFC18193,  // addi x3, x3, -4      x3 = 0xFFFC (alias byte address)
+        0xFFC18193,  // addi x3, x3, -4      x3 = 0xFFFC (last valid word)
+        0x0011A023,  // sw   x1, 0(x3)       mem[0xFFFC] = 0xCAFECAFE
         0x0001A203,  // lw   x4, 0(x3)       x4 = mem[0xFFFC]
         0x10000293,  // addi x5, x0, 0x100   x5 = DATA_C0
         0x0042A023,  // sw   x4, 0(x5)       DATA_C0 = x4
@@ -798,7 +798,7 @@ static void tc4_1() {
     };
     static const uint32_t spin[] = { 0x0000006F };
 
-    load_isram(0, prog0, 13);
+    load_isram(0, prog0, 12);
     load_isram(1, spin,   1);
     load_isram(2, spin,   1);
     load_isram(3, spin,   1);
@@ -819,9 +819,9 @@ static void tc4_1() {
         if (dsram_rd(DONE_C0) == 0xD1) { done_ok   = true; break; }
     }
 
-    check(done_ok,                          "DONE_C0 = 0xD1 (no hang on max address)");
-    check(dsram_rd(DATA_C0) == 0xCAFECAFE,  "DATA_C0 = 0xCAFECAFE (alias write + read-back correct)");
-    check(!trap_seen,                        "no trap (word-aligned, no misalign)");
+    check(done_ok,                          "DONE_C0 = 0xD1 (last-word write completed)");
+    check(dsram_rd(DATA_C0) == 0xCAFECAFE,  "DATA_C0 = 0xCAFECAFE (last valid word 0xFFFC writable and readable)");
+    check(!trap_seen,                        "no trap (word-aligned)");
 }
 
 // ---------------------------------------------------------------------------

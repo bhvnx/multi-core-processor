@@ -74,7 +74,7 @@ always @(posedge clk) begin
     if (!resetn) begin
         for (i = 0; i < 4; i = i + 1)
             mtimecmp[i] <= 64'hFFFF_FFFF_FFFF_FFFF;
-    end else if (mem_valid && !mem_ready && (mem_wstrb != 4'b0)) begin
+    end else if (mem_valid && (mem_wstrb != 4'b0)) begin
         // addr[5:4] = core index, addr[3:2] = register select
         case (mem_addr[3:2])
             2'b10: mtimecmp[mem_addr[5:4]][31: 0] <= mem_wdata;  // MTIMECMP_LO

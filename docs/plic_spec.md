@@ -1,18 +1,18 @@
 # PLIC Specification
 
-> Design spec for `rtl/plic.v` (not yet implemented). Register map is the authoritative definition in `rtl/memory_map.vh`.
+> Design spec for `rtl/plic.v`. Register map is the authoritative definition in `rtl/memory_map.vh`.
 > Reference: §5.4 and §6 of `docs/spec.md`. Simplified PLIC — not fully RISC-V PLIC spec compliant.
 
 ---
 
 ## 1. Overview
 
-The Platform-Level Interrupt Controller (PLIC) is the central interrupt routing hub for the multi-core system. It aggregates 8 interrupt sources (6 active in Phase 1), filters them per-core through enable masks and priority levels, and delivers the highest-priority pending interrupt to each core's PicoRV32 IRQ lines.
+The Platform-Level Interrupt Controller (PLIC) is the central interrupt routing hub for the multi-core system. It aggregates 8 interrupt sources (2 active in Phase 1), filters them per-core through enable masks and priority levels, and delivers the highest-priority pending interrupt to each core's PicoRV32 IRQ lines.
 
 It sits on the peripheral data bus at base address `0x1003_0000`, reached via `addr_decoder` as the `plic` target.
 
 **Key features:**
-- 8 interrupt sources (IDs 0–7); 6 active in Phase 1, 2 reserved for Phase 2
+- 8 interrupt sources (IDs 0–7); 2 active in Phase 1 (UART RX/TX), 6 reserved for Phase 2
 - Per-core enable masks — each core independently enables/disables individual sources
 - 4-bit priority per source, packed into one 32-bit register
 - Per-core claim registers — read returns the highest pending enabled source ID; write acknowledges and clears it
@@ -20,7 +20,7 @@ It sits on the peripheral data bus at base address `0x1003_0000`, reached via `a
 - All enable masks reset to `0` (no interrupts enabled at boot)
 
 **Relationship to PicoRV32 IRQ lines:**
-The PLIC feeds the PicoRV32 `irq[31:0]` input vector. The timer IRQ (`irq_timer`) bypasses the PLIC and connects directly to `IRQ[0]` on each core (§6 of `spec.md`). The PLIC handles the remaining sources and drives `IRQ[2]` (UART RX) and `IRQ[3]` (UART TX).
+The PLIC feeds the PicoRV32 `irq[31:0]` input vector. It drives `IRQ[2]` (UART RX) and `IRQ[3]` (UART TX). The timer IRQ (`irq_timer`) is not a PLIC source — it connects directly to `IRQ[0]` on each core from `sys_timer`, passing through the PLIC module as a wire only (§6 of `spec.md`).
 
 ---
 
@@ -30,14 +30,11 @@ The PLIC feeds the PicoRV32 `irq[31:0]` input vector. The timer IRQ (`irq_timer`
 |---|---|---|---|
 | 0 | `irq_uart_rx` | UART RX data available | `IRQ[2]` |
 | 1 | `irq_uart_tx` | UART TX FIFO empty | `IRQ[3]` |
-| 2 | `irq_timer[0]` | MTIMECMP match — core 0 | `IRQ[0]` (direct) |
-| 3 | `irq_timer[1]` | MTIMECMP match — core 1 | `IRQ[0]` (direct) |
-| 4 | `irq_timer[2]` | MTIMECMP match — core 2 | `IRQ[0]` (direct) |
-| 5 | `irq_timer[3]` | MTIMECMP match — core 3 | `IRQ[0]` (direct) |
-| 6 | *(reserved)* | GPIO — Phase 2 | — |
-| 7 | *(reserved)* | SPI — Phase 2 | — |
+| 2 | *(reserved)* | GPIO — Phase 2 | — |
+| 3 | *(reserved)* | SPI — Phase 2 | — |
+| 4–7 | *(reserved)* | Phase 2 | — |
 
-> **Note:** Timer sources (IDs 2–5) appear in `PENDING` and can be read/claimed via the PLIC, but they also drive `IRQ[0]` directly on each core. Firmware should handle timer IRQs via `IRQ[0]`, not via the PLIC claim path.
+> **Timer IRQs are not PLIC sources.** `irq_timer[N]` connects directly to `IRQ[0]` on core N from `sys_timer`. It passes through the PLIC module as a wire but does not enter the `src` aggregation, `PENDING`, enable, priority, or claim logic.
 
 ---
 
@@ -59,7 +56,7 @@ module plic (
     // Interrupt source inputs (level-sensitive, from peripherals)
     input  wire        irq_uart_rx,     // source 0
     input  wire        irq_uart_tx,     // source 1
-    input  wire [ 3:0] irq_timer,       // sources 2–5 (irq_timer[N] = core N)
+    input  wire [ 3:0] irq_timer,       // timer IRQs; pass-through to IRQ[0], not PLIC sources
 
     // Per-core IRQ outputs to PicoRV32 irq[31:0]
     output wire [31:0] core0_irq,
@@ -81,7 +78,7 @@ module plic (
 | `mem_rdata` | out | 32 | Read data; valid when `mem_ready` is high |
 | `irq_uart_rx` | in | 1 | UART RX interrupt (source 0) |
 | `irq_uart_tx` | in | 1 | UART TX interrupt (source 1) |
-| `irq_timer` | in | 4 | Timer IRQs (sources 2–5); `irq_timer[N]` = core N |
+| `irq_timer` | in | 4 | Timer IRQs; pass-through to `IRQ[0]` per core — not wired into PLIC source logic |
 | `core0_irq` | out | 32 | PicoRV32 `irq[31:0]` for core 0 |
 | `core1_irq` | out | 32 | PicoRV32 `irq[31:0]` for core 1 |
 | `core2_irq` | out | 32 | PicoRV32 `irq[31:0]` for core 2 |
@@ -93,23 +90,19 @@ module plic (
 
 ### 4.1 Source aggregation
 
-The 8 raw interrupt inputs are assembled into a single 8-bit vector:
+The active interrupt inputs are assembled into an 8-bit vector. Only sources 0–1 are wired; bits 2–7 are tied to zero pending Phase 2 peripherals:
 
 ```verilog
-wire [7:0] src = {2'b00,                   // [7:6] reserved
-                  irq_timer[3],             // [5]
-                  irq_timer[2],             // [4]
-                  irq_timer[1],             // [3]
-                  irq_timer[0],             // [2]
-                  irq_uart_tx,              // [1]
-                  irq_uart_rx};             // [0]
+wire [7:0] src = {6'b0,           // [7:2] reserved (Phase 2)
+                  irq_uart_tx,    // [1]
+                  irq_uart_rx};   // [0]
 ```
 
-All inputs are level-sensitive. The PLIC samples `src` combinationally; no edge detection.
+All inputs are level-sensitive. The PLIC samples `src` combinationally; no edge detection. `irq_timer` is not part of `src` — it bypasses the aggregation and drives `IRQ[0]` directly.
 
 ### 4.2 PENDING register
 
-`PENDING[7:0]` reflects which sources are currently asserted **and not yet claimed**. A source bit is set when `src[N]` is high and cleared when firmware writes an acknowledge to `CLAIM[core]`. Because sources are level-sensitive, `PENDING[N]` re-asserts if the peripheral is still asserting its IRQ after the claim (firmware must service the peripheral before acknowledging).
+`PENDING[7:0]` reflects which sources are currently asserted **and not yet claimed**. A source bit in PENDING register is set when `src[N]` is high and cleared when firmware writes an acknowledge to `CLAIM[core]`. Because sources are level-sensitive, `PENDING[N]` re-asserts if the peripheral is still asserting its IRQ after the claim (firmware must service the peripheral before acknowledging).
 
 ### 4.3 Enable masks
 

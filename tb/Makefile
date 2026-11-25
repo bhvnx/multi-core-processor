@@ -1,20 +1,40 @@
 # Makefile — Testbenches for multi-core-processor blocks
 #
 # Usage:
-#   make                 — build and run bus_arbiter (default)
-#   make sram            — build and run sram
-#   make uart            — build and run uart (Icarus Verilog)
-#   make all             — build and run all blocks
-#   make build           — build bus_arbiter only
-#   make build_sram      — build sram only
-#   make build_uart      — build uart only
-#   make run             — run bus_arbiter only
-#   make run_sram        — run sram only
-#   make run_uart        — run uart only
-#   make wave            — open bus_arbiter waveform in GTKWave
-#   make wave_sram       — open sram waveform in GTKWave
-#   make wave_uart       — open uart waveform in GTKWave
-#   make clean           — remove build outputs
+#   make                   — build and run bus_arbiter (default)
+#   make sram              — build and run sram
+#   make uart              — build and run uart (Icarus Verilog)
+#   make sys_timer          — build and run sys_timer
+#   make spinlock           — build and run spinlock
+#   make plic               — build and run plic
+#   make intg               — build and run integration testbench (Groups 1-6)
+#   make periph             — build and run peripheral routing testbench (Group 7)
+#   make all                — build and run all blocks
+#   make build              — build bus_arbiter only
+#   make build_sram         — build sram only
+#   make build_uart         — build uart only
+#   make build_sys_timer    — build sys_timer only
+#   make build_spinlock     — build spinlock only
+#   make build_plic         — build plic only
+#   make build_intg         — build integration testbench only
+#   make build_periph       — build peripheral routing testbench only
+#   make run                — run bus_arbiter only
+#   make run_sram           — run sram only
+#   make run_uart           — run uart only
+#   make run_sys_timer      — run sys_timer only
+#   make run_spinlock       — run spinlock only
+#   make run_plic           — run plic only
+#   make run_intg           — run integration testbench only
+#   make run_periph         — run peripheral routing testbench only
+#   make wave               — open bus_arbiter waveform in GTKWave
+#   make wave_sram          — open sram waveform in GTKWave
+#   make wave_uart          — open uart waveform in GTKWave
+#   make wave_sys_timer     — open sys_timer waveform in GTKWave
+#   make wave_spinlock      — open spinlock waveform in GTKWave
+#   make wave_plic          — open plic waveform in GTKWave
+#   make wave_intg          — open integration waveform in GTKWave
+#   make wave_periph        — open peripheral routing waveform in GTKWave
+#   make clean              — remove build outputs
 
 VERILATOR  ?= verilator
 IVERILOG   ?= iverilog
@@ -29,7 +49,7 @@ TB_DIR     = .
 # -----------------------------------------------------------------------
 ARB_TOP    = bus_arbiter
 ARB_SRC    = $(RTL_DIR)/$(ARB_TOP).v
-ARB_TB     = $(TB_DIR)/tb_$(ARB_TOP).cpp
+ARB_TB     = $(TB_DIR)/bench/tb_$(ARB_TOP).cpp
 ARB_OBJ    = obj_dir_arb
 ARB_EXE    = $(ARB_OBJ)/V$(ARB_TOP)
 ARB_VCD    = $(ARB_TOP).vcd
@@ -39,7 +59,7 @@ ARB_VCD    = $(ARB_TOP).vcd
 # -----------------------------------------------------------------------
 SRAM_TOP   = sram
 SRAM_SRC   = $(RTL_DIR)/$(SRAM_TOP).v
-SRAM_TB    = $(TB_DIR)/tb_$(SRAM_TOP).cpp
+SRAM_TB    = $(TB_DIR)/bench/tb_$(SRAM_TOP).cpp
 SRAM_OBJ   = obj_dir_sram
 SRAM_EXE   = $(SRAM_OBJ)/V$(SRAM_TOP)
 SRAM_VCD   = $(SRAM_TOP).vcd
@@ -52,12 +72,107 @@ SRAM_VCD   = $(SRAM_TOP).vcd
 INTG_TOP   = multi_core_top
 INTG_SRCS  = $(RTL_DIR)/picorv32.v \
              $(RTL_DIR)/bus_arbiter.v \
+             $(RTL_DIR)/addr_decoder.v \
              $(RTL_DIR)/sram.v \
+             $(RTL_DIR)/uart.v \
+             $(RTL_DIR)/sys_timer.v \
+             $(RTL_DIR)/spinlock.v \
+             $(RTL_DIR)/plic.v \
              $(RTL_DIR)/$(INTG_TOP).v
-INTG_TB    = $(TB_DIR)/tb_$(INTG_TOP).cpp
+INTG_TB    = $(TB_DIR)/bench/tb_$(INTG_TOP).cpp
 INTG_OBJ   = obj_dir_intg
 INTG_EXE   = $(INTG_OBJ)/V$(INTG_TOP)
 INTG_VCD   = $(INTG_TOP).vcd
+
+# -----------------------------------------------------------------------
+# peripheral routing integration testbench (Group 7)
+# Same RTL as intg but separate obj dir and TB.
+# -----------------------------------------------------------------------
+PERIPH_TB   = $(TB_DIR)/bench/tb_peripheral_routing.cpp
+PERIPH_OBJ  = obj_dir_periph
+PERIPH_EXE  = $(PERIPH_OBJ)/V$(INTG_TOP)
+PERIPH_VCD  = peripheral_routing.vcd
+
+# -----------------------------------------------------------------------
+# sys_timer
+# -----------------------------------------------------------------------
+TIMER_TOP  = sys_timer
+TIMER_SRC  = $(RTL_DIR)/$(TIMER_TOP).v
+TIMER_TB   = $(TB_DIR)/bench/tb_$(TIMER_TOP).cpp
+TIMER_OBJ  = obj_dir_sys_timer
+TIMER_EXE  = $(TIMER_OBJ)/V$(TIMER_TOP)
+TIMER_VCD  = $(TIMER_TOP).vcd
+
+build_sys_timer: $(TIMER_EXE)
+
+$(TIMER_EXE): $(TIMER_SRC) $(TIMER_TB)
+	$(VERILATOR) $(VFLAGS) $(TIMER_TOP) \
+	    -Mdir $(TIMER_OBJ) \
+	    -I$(RTL_DIR) \
+	    -Wno-UNUSEDSIGNAL \
+	    $(TIMER_SRC) $(TIMER_TB)
+
+run_sys_timer: $(TIMER_EXE)
+	$(TIMER_EXE)
+
+sys_timer: build_sys_timer run_sys_timer
+
+wave_sys_timer:
+	$(GTKWAVE) $(TIMER_VCD) &
+
+# -----------------------------------------------------------------------
+# spinlock
+# -----------------------------------------------------------------------
+SPL_TOP    = spinlock
+SPL_SRC    = $(RTL_DIR)/$(SPL_TOP).v
+SPL_TB     = $(TB_DIR)/bench/tb_$(SPL_TOP).cpp
+SPL_OBJ    = obj_dir_spinlock
+SPL_EXE    = $(SPL_OBJ)/V$(SPL_TOP)
+SPL_VCD    = $(SPL_TOP).vcd
+
+build_spinlock: $(SPL_EXE)
+
+$(SPL_EXE): $(SPL_SRC) $(SPL_TB)
+	$(VERILATOR) $(VFLAGS) $(SPL_TOP) \
+	    -Mdir $(SPL_OBJ) \
+	    -I$(RTL_DIR) \
+	    -Wno-UNUSEDSIGNAL \
+	    $(SPL_SRC) $(SPL_TB)
+
+run_spinlock: $(SPL_EXE)
+	$(SPL_EXE)
+
+spinlock: build_spinlock run_spinlock
+
+wave_spinlock:
+	$(GTKWAVE) $(SPL_VCD) &
+
+# -----------------------------------------------------------------------
+# plic
+# -----------------------------------------------------------------------
+PLIC_TOP   = plic
+PLIC_SRC   = $(RTL_DIR)/$(PLIC_TOP).v
+PLIC_TB    = $(TB_DIR)/bench/tb_$(PLIC_TOP).cpp
+PLIC_OBJ   = obj_dir_plic
+PLIC_EXE   = $(PLIC_OBJ)/V$(PLIC_TOP)
+PLIC_VCD   = $(PLIC_TOP).vcd
+
+build_plic: $(PLIC_EXE)
+
+$(PLIC_EXE): $(PLIC_SRC) $(PLIC_TB)
+	$(VERILATOR) $(VFLAGS) $(PLIC_TOP) \
+	    -Mdir $(PLIC_OBJ) \
+	    -I$(RTL_DIR) \
+	    -Wno-UNUSEDSIGNAL \
+	    $(PLIC_SRC) $(PLIC_TB)
+
+run_plic: $(PLIC_EXE)
+	$(PLIC_EXE)
+
+plic: build_plic run_plic
+
+wave_plic:
+	$(GTKWAVE) $(PLIC_VCD) &
 
 # -----------------------------------------------------------------------
 # uart (Icarus Verilog — event-driven Verilog testbench)
@@ -66,7 +181,7 @@ INTG_VCD   = $(INTG_TOP).vcd
 # -----------------------------------------------------------------------
 UART_TOP   = uart
 UART_SRC   = $(RTL_DIR)/$(UART_TOP).v
-UART_TB    = $(TB_DIR)/uart_tb.v
+UART_TB    = $(TB_DIR)/bench/uart_tb.v
 UART_EXE   = uart_tb.vvp
 UART_VCD   = uart.vcd
 
@@ -89,9 +204,39 @@ VFLAGS     = --cc --exe --build \
              --trace \
              --top-module
 
-.PHONY: all build build_sram build_intg build_uart \
-        run run_sram run_intg run_uart \
-        sram intg uart wave wave_sram wave_intg wave_uart clean
+build_periph: $(PERIPH_EXE)
+
+$(PERIPH_EXE): $(INTG_SRCS) $(PERIPH_TB)
+	$(VERILATOR) $(VFLAGS) $(INTG_TOP) \
+	    -Mdir $(PERIPH_OBJ) \
+	    -I../rtl \
+	    --public-flat-rw \
+	    -GISRAM_AWIDTH=10 \
+	    -GDSRAM_AWIDTH=14 \
+	    -Wno-UNUSEDSIGNAL \
+	    -Wno-UNUSED \
+	    -Wno-DECLFILENAME \
+	    -Wno-PINCONNECTEMPTY \
+	    -Wno-PINMISSING \
+	    -Wno-BLKSEQ \
+	    -Wno-CASEINCOMPLETE \
+	    -Wno-CASEX \
+	    -Wno-SYMRSVDWORD \
+	    -Wno-GENUNNAMED \
+	    $(INTG_SRCS) $(PERIPH_TB)
+
+run_periph: $(PERIPH_EXE)
+	$(PERIPH_EXE)
+
+periph: build_periph run_periph
+
+wave_periph:
+	$(GTKWAVE) $(PERIPH_VCD) &
+
+.PHONY: all build build_sram build_intg build_periph build_uart build_sys_timer build_spinlock build_plic \
+        run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic \
+        sram intg periph uart sys_timer spinlock plic \
+        wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic clean
 
 # Default target: bus_arbiter
 all: build run build_sram run_sram
@@ -126,6 +271,7 @@ build_intg: $(INTG_EXE)
 $(INTG_EXE): $(INTG_SRCS) $(INTG_TB)
 	$(VERILATOR) $(VFLAGS) $(INTG_TOP) \
 	    -Mdir $(INTG_OBJ) \
+	    -I../rtl \
 	    --public-flat-rw \
 	    -GISRAM_AWIDTH=10 \
 	    -GDSRAM_AWIDTH=14 \
@@ -156,4 +302,8 @@ clean:
 	rm -rf $(ARB_OBJ) $(ARB_VCD) \
 	       $(SRAM_OBJ) $(SRAM_VCD) \
 	       $(INTG_OBJ) $(INTG_VCD) \
-	       $(UART_EXE) $(UART_VCD)
+	       $(PERIPH_OBJ) $(PERIPH_VCD) \
+	       $(UART_EXE) $(UART_VCD) \
+	       $(TIMER_OBJ) $(TIMER_VCD) \
+	       $(SPL_OBJ) $(SPL_VCD) \
+	       $(PLIC_OBJ) $(PLIC_VCD)

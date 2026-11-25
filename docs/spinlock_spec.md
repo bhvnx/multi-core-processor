@@ -1,6 +1,6 @@
 # Hardware Spinlock Specification
 
-> Design spec for `rtl/spinlock.v` (not yet implemented). Register map is the authoritative definition in `rtl/memory_map.vh`.
+> Design spec for `rtl/spinlock.v`. Register map is the authoritative definition in `rtl/memory_map.vh`.
 > Reference: §5.3 of `docs/spec.md` (Q5 open: 8 locks sufficient for Phase 1?).
 
 ---

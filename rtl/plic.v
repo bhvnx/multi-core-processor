@@ -7,10 +7,9 @@
  * Base address: MM_PLIC_BASE (0x1003_0000)
  * mem_addr[7:0] is the register offset; upper bits decoded by addr_decoder.
  *
- * 8 interrupt sources (IDs 0–7); 6 active in Phase 1:
+ * 8 interrupt sources (IDs 0–7); 2 active in Phase 1:
  *   0 = UART RX     1 = UART TX
- *   2 = timer core0  3 = timer core1  4 = timer core2  5 = timer core3
- *   6–7 = reserved (Phase 2)
+ *   2–7 = reserved (Phase 2)
  *
  * Per-core registers:
  *   ENABLE[C]  — 8-bit mask; bit N enables source N for core C
@@ -49,7 +48,7 @@ module plic (
     // Interrupt source inputs — level-sensitive
     input  wire        irq_uart_rx,   // source 0
     input  wire        irq_uart_tx,   // source 1
-    input  wire [ 3:0] irq_timer,     // sources 2–5; irq_timer[N] = core N
+    input  wire [ 3:0] irq_timer,     // timer IRQs; wired directly to IRQ[0], not PLIC sources
 
     // Per-core IRQ vectors to PicoRV32 irq[31:0]
     output wire [31:0] core0_irq,
@@ -61,11 +60,7 @@ module plic (
 // =========================================================================
 // Source aggregation — 8-bit vector, level-sensitive
 // =========================================================================
-wire [7:0] src = {2'b00,          // [7:6] reserved
-                  irq_timer[3],   // [5]
-                  irq_timer[2],   // [4]
-                  irq_timer[1],   // [3]
-                  irq_timer[0],   // [2]
+wire [7:0] src = {6'b0,           // [7:2] reserved (Phase 2)
                   irq_uart_tx,    // [1]
                   irq_uart_rx};   // [0]
 
@@ -95,10 +90,10 @@ end
 // =========================================================================
 // Priority encoder — highest-priority pending+enabled source for core C
 //
-// Scans sources 7 down to 0 keeping track of the best (priority, id) seen.
-// Iterating high-to-low with >= means the lowest id wins on a tie
-// (the last write of equal priority is for the lowest id seen so far,
-// but since we go downward, the lowest id overwrites on ==).
+// Scans sources 0 to 7 keeping track of the best (priority, id) seen.
+// Iterating low-to-high with >= means the highest id wins on a tie
+// (each equal-priority source overwrites the previous best; since we
+// go upward, the highest id is the last to overwrite on ==).
 // Returns 0 if no source is pending and enabled (0 = none).
 // =========================================================================
 function [2:0] best_src;

@@ -11,6 +11,12 @@ a.out
 # Verilator build
 obj_dir/
 obj_dir_intg/
+obj_dir_*/
+
+# Object files
+*.o
+*.a
+*.so
 
 # Waveform viewer
 *.gtkw
