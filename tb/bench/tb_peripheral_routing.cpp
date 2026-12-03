@@ -107,6 +107,9 @@ static constexpr int      TIMEOUT     = 20000;  // Groups 7-11
 
 static constexpr uint32_t DONE_C0 = 0x00004000u;
 static constexpr uint32_t DONE_C1 = 0x00004004u;
+static constexpr uint32_t DONE_C2 = 0x00004008u;
+static constexpr uint32_t DONE_C3 = 0x0000400Cu;
+static constexpr uint32_t SHARED  = 0x00004100u; // inter-core shared counter
 static constexpr uint32_t PDATA   = 0x00004200u; // peripheral scratch word
 static constexpr int      BAUD_DIV = 434;         // 50 MHz / 115200 bps
 
@@ -781,6 +784,798 @@ static void tc8_2() {
 }
 
 // ---------------------------------------------------------------------------
+// TC-9.0 — CORE_READS_ADVANCING_MTIME
+//
+// Per test plan: identical to TC-7.1 (TIMER_MTIME_ADVANCES_WHEN_READ).
+// TC-7.1 above satisfies this criterion; noted here for Group 9 completeness.
+// ---------------------------------------------------------------------------
+static void tc9_0() {
+    printf("\n--- TC-9.0: CORE_READS_ADVANCING_MTIME ---\n");
+    printf("  NOTE  [TC-9.0] Per test plan: identical to TC-7.1 — that test above satisfies this criterion.\n");
+}
+
+// ---------------------------------------------------------------------------
+// TC-9.1 — TIMER_IRQ_ASSERTS_AFTER_DEADLINE
+//
+// Core 0:
+//   1. lui  x1, 0x10010      x1 = Timer base 0x10010000
+//   2. lw   x2, 0(x1)        x2 = MTIME_LO
+//   3. addi x2, x2, 100      x2 = deadline = MTIME_LO + 100
+//   4. sw   x2, 8(x1)        MTIMECMP0_LO = deadline  (offset 0x08)
+//   5. addi x3, x0, 0x90     sentinel
+//   6. lui  x4, 4             x4 = 0x4000
+//   7. sw   x3, 0(x4)        DONE_C0 = 0x90
+//   8. jal  x0, 0             spin
+// Cores 1-3 spin.
+//
+// Pass criteria:
+//   DONE_C0 = 0x90
+//   irq_timer[0] asserts within 150 cycles of DONE_C0 (deadline 100 cycles
+//     from MTIME_LO read; DONE_C0 appears ~25 cycles after the MTIMECMP write,
+//     so ~75 cycles remain; 150-cycle window gives comfortable margin)
+//   irq_timer[3:1] = 0 throughout (other cores' MTIMECMPs stay at reset 0xFFFF…)
+//   trap[3:0] = 0 throughout
+//
+// New encodings (verified manually):
+//   lui  x1, 0x10010  →  0x100100B7   Timer base 0x10010000
+//   addi x2, x2, 100  →  0x06410113
+//   sw   x2,  8(x1)   →  0x0020A423   MTIMECMP0_LO at offset 0x08
+//   sw   x0, 12(x1)   →  0x0000A623   MTIMECMP0_HI = 0 at offset 0x0C
+//                           (HI resets to 0xFFFFFFFF; must be zeroed so the
+//                            64-bit mtime>=mtimecmp comparison uses only the
+//                            LO deadline set above)
+//   addi x3, x0, 0x90 →  0x09000193
+// ---------------------------------------------------------------------------
+static void tc9_1() {
+    tc_begin("TC-9.1");
+    printf("\n--- TC-9.1: TIMER_IRQ_ASSERTS_AFTER_DEADLINE ---\n");
+
+    static const uint32_t prog0[] = {
+        0x100100B7,  // lui  x1, 0x10010      x1 = Timer base
+        0x0000A103,  // lw   x2, 0(x1)        x2 = MTIME_LO
+        0x06410113,  // addi x2, x2, 100      x2 = MTIME_LO + 100 (deadline)
+        0x0020A423,  // sw   x2, 8(x1)        MTIMECMP0_LO = deadline
+        0x0000A623,  // sw   x0, 12(x1)       MTIMECMP0_HI = 0
+        0x09000193,  // addi x3, x0, 0x90    x3 = sentinel
+        0x00004237,  // lui  x4, 4             x4 = 0x4000 = DONE_C0 addr
+        0x00322023,  // sw   x3, 0(x4)        DONE_C0 = 0x90
+        0x0000006F,  // jal  x0, 0             spin
+    };
+    static const uint32_t spin[] = { 0x0000006F };
+
+    load_isram(0, prog0, 9);
+    load_isram(1, spin,  1);
+    load_isram(2, spin,  1);
+    load_isram(3, spin,  1);
+
+    dsram_wr(DONE_C0, 0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen    = false;
+    bool done_ok      = false;
+    bool irq0_ok      = false;
+    bool irq_hi_clean = true;  // irq_timer[3:1] must stay 0 throughout
+    int  irq0_cycle   = -1;
+
+    // Phase 1: run until DONE_C0 or timeout; watch irq_timer[3:1] throughout
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+        if (irq & 0xE) irq_hi_clean = false;
+        if (dsram_rd(DONE_C0) == 0x90) { done_ok = true; break; }
+    }
+
+    // Phase 2: check irq_timer[0] asserts within 150 cycles; keep watching [3:1]
+    if (done_ok) {
+        for (int i = 0; i < 150; i++) {
+            tick();
+            if (dut->trap) trap_seen = true;
+            uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+            if (irq & 0xE) irq_hi_clean = false;
+            if (irq & 0x1) { irq0_ok = true; irq0_cycle = i; break; }
+        }
+    }
+
+    char wbuf[80];
+    snprintf(wbuf, sizeof(wbuf),
+             "irq_timer[0] asserted within 150 post-DONE cycles (fired at cycle+%d)", irq0_cycle);
+
+    check(done_ok,      "DONE_C0 = 0x90 (Core 0 set MTIMECMP0 and completed)");
+    check(irq0_ok,      wbuf);
+    check(irq_hi_clean, "irq_timer[3:1] = 0 throughout (other cores' timers unaffected)");
+    check(!trap_seen,   "trap[3:0] = 0 throughout");
+}
+
+// ---------------------------------------------------------------------------
+// TC-9.2 — ALL_FOUR_TIMERS_FIRE_AT_SAME_DEADLINE
+//
+// Each core:
+//   1. lui  x1, 0x10010      Timer base
+//   2. lw   x2, 0(x1)        x2 = MTIME_LO
+//   3. addi x2, x2, 200      x2 = deadline = MTIME_LO + 200
+//   4. sw   x2, <off>(x1)    MTIMECMP<n>_LO (offsets 0x08, 0x18, 0x28, 0x38)
+//   5. addi x3, x0, 0x92     sentinel
+//   6. lui  x4, 4             x4 = 0x4000
+//   7. addi x4, x4, <n*4>    x4 = DONE_C<n>
+//   8. sw   x3, 0(x4)        DONE_C<n> = 0x92
+//   9. jal  x0, 0             spin
+// (Core 0 omits step 7 since DONE_C0 = 0x4000 — no addi needed.)
+//
+// Pass criteria:
+//   All 4 DONE_CX = 0x92
+//   irq_timer[3:0] = 0xF within 400 cycles of last DONE
+//   trap[3:0] = 0 throughout
+//
+// New encodings (verified manually):
+//   addi x2, x2, 200  →  0x0C810113
+//   sw   x2, 24(x1)   →  0x0020AC23   MTIMECMP1_LO offset 0x18
+//   sw   x2, 40(x1)   →  0x0220A423   MTIMECMP2_LO offset 0x28
+//   sw   x2, 56(x1)   →  0x0220AC23   MTIMECMP3_LO offset 0x38
+//   sw   x0, 28(x1)   →  0x0000AE23   MTIMECMP1_HI = 0 offset 0x1C
+//   sw   x0, 44(x1)   →  0x0200A623   MTIMECMP2_HI = 0 offset 0x2C
+//   sw   x0, 60(x1)   →  0x0200AE23   MTIMECMP3_HI = 0 offset 0x3C
+//   addi x3, x0, 0x92 →  0x09200193
+//   addi x4, x4, 4    →  0x00420213   x4 = DONE_C1 = 0x4004
+//   addi x4, x4, 8    →  0x00820213   x4 = DONE_C2 = 0x4008
+//   addi x4, x4, 12   →  0x00C20213   x4 = DONE_C3 = 0x400C
+// ---------------------------------------------------------------------------
+static void tc9_2() {
+    tc_begin("TC-9.2");
+    printf("\n--- TC-9.2: ALL_FOUR_TIMERS_FIRE_AT_SAME_DEADLINE ---\n");
+
+    // Core 0 — MTIMECMP0 at offsets 0x08 (LO), 0x0C (HI)
+    static const uint32_t prog0[] = {
+        0x100100B7,  // lui  x1, 0x10010
+        0x0000A103,  // lw   x2, 0(x1)        x2 = MTIME_LO
+        0x0C810113,  // addi x2, x2, 200      deadline
+        0x0020A423,  // sw   x2, 8(x1)        MTIMECMP0_LO
+        0x0000A623,  // sw   x0, 12(x1)       MTIMECMP0_HI = 0
+        0x09200193,  // addi x3, x0, 0x92    sentinel
+        0x00004237,  // lui  x4, 4             x4 = 0x4000 = DONE_C0
+        0x00322023,  // sw   x3, 0(x4)        DONE_C0 = 0x92
+        0x0000006F,  // jal  x0, 0
+    };
+
+    // Core 1 — MTIMECMP1 at offsets 0x18 (LO), 0x1C (HI)
+    static const uint32_t prog1[] = {
+        0x100100B7,  // lui  x1, 0x10010
+        0x0000A103,  // lw   x2, 0(x1)        x2 = MTIME_LO
+        0x0C810113,  // addi x2, x2, 200
+        0x0020AC23,  // sw   x2, 24(x1)       MTIMECMP1_LO
+        0x0000AE23,  // sw   x0, 28(x1)       MTIMECMP1_HI = 0
+        0x09200193,  // addi x3, x0, 0x92
+        0x00004237,  // lui  x4, 4
+        0x00420213,  // addi x4, x4, 4        x4 = 0x4004 = DONE_C1
+        0x00322023,  // sw   x3, 0(x4)        DONE_C1 = 0x92
+        0x0000006F,  // jal  x0, 0
+    };
+
+    // Core 2 — MTIMECMP2 at offsets 0x28 (LO), 0x2C (HI)
+    static const uint32_t prog2[] = {
+        0x100100B7,  // lui  x1, 0x10010
+        0x0000A103,  // lw   x2, 0(x1)        x2 = MTIME_LO
+        0x0C810113,  // addi x2, x2, 200
+        0x0220A423,  // sw   x2, 40(x1)       MTIMECMP2_LO
+        0x0200A623,  // sw   x0, 44(x1)       MTIMECMP2_HI = 0
+        0x09200193,  // addi x3, x0, 0x92
+        0x00004237,  // lui  x4, 4
+        0x00820213,  // addi x4, x4, 8        x4 = 0x4008 = DONE_C2
+        0x00322023,  // sw   x3, 0(x4)        DONE_C2 = 0x92
+        0x0000006F,  // jal  x0, 0
+    };
+
+    // Core 3 — MTIMECMP3 at offsets 0x38 (LO), 0x3C (HI)
+    static const uint32_t prog3[] = {
+        0x100100B7,  // lui  x1, 0x10010
+        0x0000A103,  // lw   x2, 0(x1)        x2 = MTIME_LO
+        0x0C810113,  // addi x2, x2, 200
+        0x0220AC23,  // sw   x2, 56(x1)       MTIMECMP3_LO
+        0x0200AE23,  // sw   x0, 60(x1)       MTIMECMP3_HI = 0
+        0x09200193,  // addi x3, x0, 0x92
+        0x00004237,  // lui  x4, 4
+        0x00C20213,  // addi x4, x4, 12       x4 = 0x400C = DONE_C3
+        0x00322023,  // sw   x3, 0(x4)        DONE_C3 = 0x92
+        0x0000006F,  // jal  x0, 0
+    };
+
+    load_isram(0, prog0, 9);
+    load_isram(1, prog1, 10);
+    load_isram(2, prog2, 10);
+    load_isram(3, prog3, 10);
+
+    dsram_wr(DONE_C0, 0);
+    dsram_wr(DONE_C1, 0);
+    dsram_wr(DONE_C2, 0);
+    dsram_wr(DONE_C3, 0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool all_done  = false;
+
+    // Phase 1: run until all 4 sentinels or timeout
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C0) == 0x92 && dsram_rd(DONE_C1) == 0x92 &&
+            dsram_rd(DONE_C2) == 0x92 && dsram_rd(DONE_C3) == 0x92) {
+            all_done = true;
+            break;
+        }
+    }
+
+    // Phase 2: check all irq_timer bits assert within 400 cycles of last DONE
+    bool all_irq_ok = false;
+    int  irq_cycle  = -1;
+    if (all_done) {
+        for (int i = 0; i < 400; i++) {
+            tick();
+            if (dut->trap) trap_seen = true;
+            uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+            if ((irq & 0xF) == 0xF) { all_irq_ok = true; irq_cycle = i; break; }
+        }
+    }
+
+    char wbuf[80];
+    snprintf(wbuf, sizeof(wbuf),
+             "irq_timer[3:0] = 0xF within 400 post-DONE cycles (fired at cycle+%d)", irq_cycle);
+
+    check(all_done,   "all DONE_CX = 0x92 (all 4 cores set MTIMECMP and completed)");
+    check(all_irq_ok, wbuf);
+    check(!trap_seen, "trap[3:0] = 0 throughout");
+}
+
+// ---------------------------------------------------------------------------
+// Group 10 — Spinlock Integration
+// ---------------------------------------------------------------------------
+
+// TC-10.0: TWO_CORES_SPINLOCK_MUTUAL_EXCLUSION
+// Cores 0+1 each do one acquire-increment-release on SHARED; cores 2+3 spin.
+// Expected: DONE_C0=DONE_C1=0xA0, SHARED=2, no trap.
+static void tc10_0() {
+    printf("\n--- TC-10.0: TWO_CORES_SPINLOCK_MUTUAL_EXCLUSION ---\n");
+    tc_begin("TC-10.0");
+
+    static const uint32_t spin[]  = { 0x0000006F };
+    static const uint32_t prog0[] = {
+        0x100200B7,  // lui  x1, 0x10020      Spinlock base 0x10020000
+        0x0000A103,  // lw   x2, 0(x1)        test-and-set LOCK0 (0=acquired)
+        0xFE011EE3,  // bne  x2, x0, -4       if busy retry
+        0x00004237,  // lui  x4, 4             x4 = 0x4000
+        0x10020213,  // addi x4, x4, 0x100   x4 = SHARED = 0x4100
+        0x00022283,  // lw   x5, 0(x4)        read SHARED
+        0x00128293,  // addi x5, x5, 1        increment
+        0x00522023,  // sw   x5, 0(x4)        SHARED++
+        0x0000A023,  // sw   x0, 0(x1)        release LOCK0
+        0x0A000313,  // addi x6, x0, 0xA0    sentinel
+        0x000043B7,  // lui  x7, 4             x7 = DONE_C0 = 0x4000
+        0x0063A023,  // sw   x6, 0(x7)        DONE_C0 = 0xA0
+        0x0000006F,  // jal  x0, 0             spin
+    };
+    static const uint32_t prog1[] = {
+        0x100200B7,  // lui  x1, 0x10020
+        0x0000A103,  // lw   x2, 0(x1)
+        0xFE011EE3,  // bne  x2, x0, -4
+        0x00004237,  // lui  x4, 4
+        0x10020213,  // addi x4, x4, 0x100
+        0x00022283,  // lw   x5, 0(x4)
+        0x00128293,  // addi x5, x5, 1
+        0x00522023,  // sw   x5, 0(x4)
+        0x0000A023,  // sw   x0, 0(x1)
+        0x0A000313,  // addi x6, x0, 0xA0
+        0x000043B7,  // lui  x7, 4
+        0x00438393,  // addi x7, x7, 4        x7 = DONE_C1 = 0x4004
+        0x0063A023,  // sw   x6, 0(x7)        DONE_C1 = 0xA0
+        0x0000006F,  // jal  x0, 0
+    };
+
+    load_isram(0, prog0, sizeof(prog0)/sizeof(prog0[0]));
+    load_isram(1, prog1, sizeof(prog1)/sizeof(prog1[0]));
+    load_isram(2, spin,  1);
+    load_isram(3, spin,  1);
+
+    dsram_wr(DONE_C0, 0);
+    dsram_wr(DONE_C1, 0);
+    dsram_wr(SHARED,  0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done = false;
+
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C0) == 0xA0 && dsram_rd(DONE_C1) == 0xA0) {
+            done = true;
+            break;
+        }
+    }
+
+    uint32_t shared_val = dsram_rd(SHARED);
+    check(done,              "DONE_C0=0xA0 and DONE_C1=0xA0 (both cores completed)");
+    check(shared_val == 2,   "SHARED counter = 2 (two serialised increments)");
+    check(!trap_seen,        "trap[3:0] = 0 throughout");
+}
+
+// TC-10.1: FOUR_CORES_SPINLOCK_SERIALISATION
+// All 4 cores each do one acquire-increment-release.
+// Expected: all DONE_CX=0xA1, SHARED=4, no trap.
+static void tc10_1() {
+    printf("\n--- TC-10.1: FOUR_CORES_SPINLOCK_SERIALISATION ---\n");
+    tc_begin("TC-10.1");
+
+    static const uint32_t prog0[] = {
+        0x100200B7, 0x0000A103, 0xFE011EE3,
+        0x00004237, 0x10020213,
+        0x00022283, 0x00128293, 0x00522023,
+        0x0000A023,
+        0x0A100313,  // addi x6, x0, 0xA1    sentinel TC-10.1
+        0x000043B7,  // lui  x7, 4             DONE_C0
+        0x0063A023,  // sw   x6, 0(x7)
+        0x0000006F,
+    };
+    static const uint32_t prog1[] = {
+        0x100200B7, 0x0000A103, 0xFE011EE3,
+        0x00004237, 0x10020213,
+        0x00022283, 0x00128293, 0x00522023,
+        0x0000A023,
+        0x0A100313,
+        0x000043B7,
+        0x00438393,  // addi x7, x7, 4        DONE_C1
+        0x0063A023, 0x0000006F,
+    };
+    static const uint32_t prog2[] = {
+        0x100200B7, 0x0000A103, 0xFE011EE3,
+        0x00004237, 0x10020213,
+        0x00022283, 0x00128293, 0x00522023,
+        0x0000A023,
+        0x0A100313,
+        0x000043B7,
+        0x00838393,  // addi x7, x7, 8        DONE_C2
+        0x0063A023, 0x0000006F,
+    };
+    static const uint32_t prog3[] = {
+        0x100200B7, 0x0000A103, 0xFE011EE3,
+        0x00004237, 0x10020213,
+        0x00022283, 0x00128293, 0x00522023,
+        0x0000A023,
+        0x0A100313,
+        0x000043B7,
+        0x00C38393,  // addi x7, x7, 12       DONE_C3
+        0x0063A023, 0x0000006F,
+    };
+
+    load_isram(0, prog0, sizeof(prog0)/sizeof(prog0[0]));
+    load_isram(1, prog1, sizeof(prog1)/sizeof(prog1[0]));
+    load_isram(2, prog2, sizeof(prog2)/sizeof(prog2[0]));
+    load_isram(3, prog3, sizeof(prog3)/sizeof(prog3[0]));
+
+    dsram_wr(DONE_C0, 0);
+    dsram_wr(DONE_C1, 0);
+    dsram_wr(DONE_C2, 0);
+    dsram_wr(DONE_C3, 0);
+    dsram_wr(SHARED,  0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done = false;
+
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C0) == 0xA1 && dsram_rd(DONE_C1) == 0xA1 &&
+            dsram_rd(DONE_C2) == 0xA1 && dsram_rd(DONE_C3) == 0xA1) {
+            done = true;
+            break;
+        }
+    }
+
+    uint32_t shared_val = dsram_rd(SHARED);
+    check(done,              "all DONE_CX=0xA1 (all 4 cores completed)");
+    check(shared_val == 4,   "SHARED counter = 4 (four serialised increments)");
+    check(!trap_seen,        "trap[3:0] = 0 throughout");
+}
+
+// TC-10.2: SPINLOCK_STRESS_8_ITERATIONS
+// Cores 0+1 each loop 8 times; cores 2+3 spin. Timeout=100 000 cycles.
+// Expected: DONE_C0=DONE_C1=0xA2, SHARED=16, no trap.
+static void tc10_2() {
+    printf("\n--- TC-10.2: SPINLOCK_STRESS_8_ITERATIONS ---\n");
+    tc_begin("TC-10.2");
+
+    // Loop program layout (word offsets):
+    //  0: lui  x1, 0x10020    Spinlock base
+    //  1: lui  x4, 4          x4 = 0x4000
+    //  2: addi x4, x4, 0x100 x4 = SHARED
+    //  3: addi x3, x0, 8     loop counter
+    //  4: lw   x2, 0(x1)     test-and-set  ← loop top
+    //  5: bne  x2, x0, -4    if busy retry
+    //  6: lw   x5, 0(x4)
+    //  7: addi x5, x5, 1
+    //  8: sw   x5, 0(x4)
+    //  9: sw   x0, 0(x1)     release
+    // 10: addi x3, x3, -1    decrement
+    // 11: bne  x3, x0, -28   loop back to word 4 (offset 0x10-0x2C=-28)
+    // 12: addi x6, x0, 0xA2 sentinel
+    // 13: lui  x7, 4
+    // 14: [addi x7,x7,4 for core 1 only]
+    //    : sw   x6, 0(x7)
+    //    : jal  x0, 0
+
+    static const uint32_t spin[]  = { 0x0000006F };
+    static const uint32_t prog0[] = {
+        0x100200B7,  // lui  x1, 0x10020
+        0x00004237,  // lui  x4, 4
+        0x10020213,  // addi x4, x4, 0x100
+        0x00800193,  // addi x3, x0, 8        loop counter
+        0x0000A103,  // lw   x2, 0(x1)        test-and-set
+        0xFE011EE3,  // bne  x2, x0, -4       if busy retry
+        0x00022283,  // lw   x5, 0(x4)
+        0x00128293,  // addi x5, x5, 1
+        0x00522023,  // sw   x5, 0(x4)
+        0x0000A023,  // sw   x0, 0(x1)        release
+        0xFFF18193,  // addi x3, x3, -1
+        0xFE0192E3,  // bne  x3, x0, -28      loop back to word 4
+        0x0A200313,  // addi x6, x0, 0xA2    sentinel
+        0x000043B7,  // lui  x7, 4             DONE_C0
+        0x0063A023,  // sw   x6, 0(x7)
+        0x0000006F,  // spin
+    };
+    static const uint32_t prog1[] = {
+        0x100200B7,
+        0x00004237,
+        0x10020213,
+        0x00800193,
+        0x0000A103,
+        0xFE011EE3,
+        0x00022283,
+        0x00128293,
+        0x00522023,
+        0x0000A023,
+        0xFFF18193,
+        0xFE0192E3,
+        0x0A200313,
+        0x000043B7,
+        0x00438393,  // addi x7, x7, 4        DONE_C1
+        0x0063A023,
+        0x0000006F,
+    };
+
+    load_isram(0, prog0, sizeof(prog0)/sizeof(prog0[0]));
+    load_isram(1, prog1, sizeof(prog1)/sizeof(prog1[0]));
+    load_isram(2, spin,  1);
+    load_isram(3, spin,  1);
+
+    dsram_wr(DONE_C0, 0);
+    dsram_wr(DONE_C1, 0);
+    dsram_wr(SHARED,  0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done = false;
+
+    static constexpr int TC10_2_TIMEOUT = 100000;
+    for (int i = 0; i < TC10_2_TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C0) == 0xA2 && dsram_rd(DONE_C1) == 0xA2) {
+            done = true;
+            break;
+        }
+    }
+
+    uint32_t shared_val = dsram_rd(SHARED);
+    check(done,              "DONE_C0=DONE_C1=0xA2 (both cores completed 8 iterations)");
+    check(shared_val == 16,  "SHARED counter = 16 (16 serialised increments)");
+    check(!trap_seen,        "trap[3:0] = 0 throughout");
+}
+
+// ---------------------------------------------------------------------------
+// Group 11 — PLIC Integration
+// ---------------------------------------------------------------------------
+
+// TC-11.0: UART_RX_IRQ_ROUTED_THROUGH_PLIC_TO_CORE0
+// Core 0 enables PLIC source 0 (UART RX), then spins.
+// Testbench drives one UART frame; checks irq_uart_rx and core0_irq[2] assert,
+// while core1-3 irq[2] remain 0.
+static void tc11_0() {
+    printf("\n--- TC-11.0: UART_RX_IRQ_ROUTED_THROUGH_PLIC_TO_CORE0 ---\n");
+    tc_begin("TC-11.0");
+
+    static const uint32_t spin[]  = { 0x0000006F };
+    static const uint32_t prog0[] = {
+        0x100300B7,  // lui  x1, 0x10030      PLIC base 0x10030000
+        0x00100113,  // addi x2, x0, 1        source 0 enable bit
+        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 1 (src0=UART RX)
+        0x100002B7,  // lui  x5, 0x10000      UART base 0x10000000
+        0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
+        0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2  (irq_rx = irq_en[1] && !rx_empty)
+        0x0B000193,  // addi x3, x0, 0xB0    sentinel
+        0x00004237,  // lui  x4, 4             x4 = DONE_C0 = 0x4000
+        0x00322023,  // sw   x3, 0(x4)        DONE_C0 = 0xB0
+        0x0000006F,  // spin
+    };
+
+    load_isram(0, prog0, sizeof(prog0)/sizeof(prog0[0]));
+    load_isram(1, spin, 1);
+    load_isram(2, spin, 1);
+    load_isram(3, spin, 1);
+
+    dsram_wr(DONE_C0, 0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done_ok   = false;
+
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C0) == 0xB0) { done_ok = true; break; }
+    }
+
+    // After PLIC configured, drive one 8N1 frame for 0xA5
+    if (done_ok) {
+        for (int i = 0; i < BAUD_DIV; i++) tick();  // let Core 0 reach spin
+
+        const int frame[10] = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 1 }; // 8N1 for 0xA5
+        for (int b = 0; b < 10; b++) {
+            dut->uart_rx = frame[b];
+            for (int i = 0; i < BAUD_DIV; i++) {
+                tick();
+                if (dut->trap) trap_seen = true;
+            }
+        }
+        dut->uart_rx = 1;  // return to idle
+    }
+
+    // Wait up to 100 cycles for irq_uart_rx to assert
+    bool irq_rx_seen = false;
+    for (int i = 0; i < 100; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dut->rootp->multi_core_top__DOT__irq_uart_rx) { irq_rx_seen = true; break; }
+    }
+
+    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
+    uint32_t c1 = dut->rootp->multi_core_top__DOT__core1_irq;
+    uint32_t c2 = dut->rootp->multi_core_top__DOT__core2_irq;
+    uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
+
+    check(done_ok,                        "DONE_C0=0xB0 (Core 0 configured PLIC ENABLE0)");
+    check(irq_rx_seen,                    "irq_uart_rx asserted after UART frame");
+    check((c0 & (1u<<2)) != 0,           "core0_irq[2] asserted (src0 enabled on core0)");
+    check((c1 & (1u<<2)) == 0,           "core1_irq[2] = 0 (ENABLE1 not configured)");
+    check((c2 & (1u<<2)) == 0,           "core2_irq[2] = 0 (ENABLE2 not configured)");
+    check((c3 & (1u<<2)) == 0,           "core3_irq[2] = 0 (ENABLE3 not configured)");
+    check(!trap_seen,                     "trap[3:0] = 0 throughout");
+}
+
+// TC-11.1: TIMER_IRQ_BYPASSES_PLIC_DIRECTLY_TO_CORE
+// Core 1 sets MTIMECMP1 (LO and HI) for a near-term deadline; no PLIC config.
+// Verifies direct timer → core1_irq[0] path; PLIC PENDING must stay 0.
+static void tc11_1() {
+    printf("\n--- TC-11.1: TIMER_IRQ_BYPASSES_PLIC_DIRECTLY_TO_CORE ---\n");
+    tc_begin("TC-11.1");
+
+    static const uint32_t spin[]  = { 0x0000006F };
+    static const uint32_t prog1[] = {
+        0x100100B7,  // lui  x1, 0x10010      Timer base
+        0x0000A103,  // lw   x2, 0(x1)        MTIME_LO
+        0x03210113,  // addi x2, x2, 50       deadline = now+50
+        0x0020AC23,  // sw   x2, 0x18(x1)     MTIMECMP1_LO (core1 offset 0x18)
+        0x0000AE23,  // sw   x0, 0x1C(x1)     MTIMECMP1_HI = 0  (reset=0xFFFFFFFF)
+        0x0B100193,  // addi x3, x0, 0xB1     sentinel
+        0x00004237,  // lui  x4, 4
+        0x00420213,  // addi x4, x4, 4        x4 = DONE_C1 = 0x4004
+        0x00322023,  // sw   x3, 0(x4)        DONE_C1 = 0xB1
+        0x0000006F,  // spin
+    };
+
+    load_isram(0, spin, 1);
+    load_isram(1, prog1, sizeof(prog1)/sizeof(prog1[0]));
+    load_isram(2, spin, 1);
+    load_isram(3, spin, 1);
+
+    dsram_wr(DONE_C1, 0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done_ok   = false;
+
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C1) == 0xB1) { done_ok = true; break; }
+    }
+
+    // Phase 2: wait up to 100 cycles for irq_timer[1]
+    bool irq_t1_seen = false;
+    int  t1_cycle    = -1;
+    if (done_ok) {
+        for (int i = 0; i < 100; i++) {
+            tick();
+            if (dut->trap) trap_seen = true;
+            uint8_t it = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+            if ((it >> 1) & 1) { irq_t1_seen = true; t1_cycle = i; break; }
+        }
+    }
+
+    uint32_t c1      = dut->rootp->multi_core_top__DOT__core1_irq;
+    uint8_t  pending = (uint8_t)dut->rootp->multi_core_top__DOT__plic0__DOT__pending;
+
+    char tbuf[80];
+    snprintf(tbuf, sizeof(tbuf),
+             "irq_timer[1] within 100 post-DONE cycles (fired at cycle+%d)", t1_cycle);
+
+    check(done_ok,                         "DONE_C1=0xB1 (Core 1 set MTIMECMP1 and completed)");
+    check(irq_t1_seen,                     tbuf);
+    check((c1 & 1u) != 0,                 "core1_irq[0] asserted (direct timer path)");
+    check((c1 & (1u<<2)) == 0,            "core1_irq[2] = 0 (PLIC not involved)");
+    check((c1 & (1u<<3)) == 0,            "core1_irq[3] = 0 (PLIC not involved)");
+    check((pending & 0xFFu) == 0,         "PLIC PENDING = 0 (timer bypasses PLIC)");
+    check(!trap_seen,                      "trap[3:0] = 0 throughout");
+}
+
+// TC-11.2: PER_CORE_PLIC_ENABLE_MASK_ISOLATES_IRQ
+// Core 2 enables PLIC source 0 on ENABLE2 only; testbench drives one UART frame.
+// Verifies core2_irq[2] asserts while other cores' irq[2] stay 0.
+static void tc11_2() {
+    printf("\n--- TC-11.2: PER_CORE_PLIC_ENABLE_MASK_ISOLATES_IRQ ---\n");
+    tc_begin("TC-11.2");
+
+    static const uint32_t spin[]  = { 0x0000006F };
+    static const uint32_t prog2[] = {
+        0x100300B7,  // lui  x1, 0x10030      PLIC base
+        0x00100113,  // addi x2, x0, 1        source 0 enable bit
+        0x0020A623,  // sw   x2, 0x0C(x1)     ENABLE2 = 1 (src0 on core 2 only)
+        0x100002B7,  // lui  x5, 0x10000      UART base
+        0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
+        0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2
+        0x0B200193,  // addi x3, x0, 0xB2     sentinel
+        0x00004237,  // lui  x4, 4
+        0x00820213,  // addi x4, x4, 8        x4 = DONE_C2 = 0x4008
+        0x00322023,  // sw   x3, 0(x4)        DONE_C2 = 0xB2
+        0x0000006F,  // spin
+    };
+
+    load_isram(0, spin, 1);
+    load_isram(1, spin, 1);
+    load_isram(2, prog2, sizeof(prog2)/sizeof(prog2[0]));
+    load_isram(3, spin, 1);
+
+    dsram_wr(DONE_C2, 0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done_ok   = false;
+
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C2) == 0xB2) { done_ok = true; break; }
+    }
+
+    if (done_ok) {
+        for (int i = 0; i < BAUD_DIV; i++) tick();  // let Core 2 reach spin
+
+        const int frame[10] = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 1 };
+        for (int b = 0; b < 10; b++) {
+            dut->uart_rx = frame[b];
+            for (int i = 0; i < BAUD_DIV; i++) {
+                tick();
+                if (dut->trap) trap_seen = true;
+            }
+        }
+        dut->uart_rx = 1;
+    }
+
+    for (int i = 0; i < 100; i++) {  // run 100 more cycles
+        tick();
+        if (dut->trap) trap_seen = true;
+    }
+
+    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
+    uint32_t c1 = dut->rootp->multi_core_top__DOT__core1_irq;
+    uint32_t c2 = dut->rootp->multi_core_top__DOT__core2_irq;
+    uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
+
+    check(done_ok,                        "DONE_C2=0xB2 (Core 2 configured PLIC ENABLE2)");
+    check((c2 & (1u<<2)) != 0,           "core2_irq[2] asserted (src0 enabled on core2)");
+    check((c0 & (1u<<2)) == 0,           "core0_irq[2] = 0 (ENABLE0 not set)");
+    check((c1 & (1u<<2)) == 0,           "core1_irq[2] = 0 (ENABLE1 not set)");
+    check((c3 & (1u<<2)) == 0,           "core3_irq[2] = 0 (ENABLE3 not set)");
+    check(!trap_seen,                     "trap[3:0] = 0 throughout");
+}
+
+// TC-11.3: PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE
+// Core 0 enables src0, polls PENDING (not CLAIM — src0 returns 0 for both
+// "claimed" and "none pending"), drains the UART FIFO to de-assert irq_uart_rx,
+// reads CLAIM0 (= 0), writes ack, verifies PENDING clears.
+static void tc11_3() {
+    printf("\n--- TC-11.3: PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE ---\n");
+    tc_begin("TC-11.3");
+
+    static const uint32_t spin[]  = { 0x0000006F };
+    static const uint32_t prog0[] = {
+        0x100300B7,  // lui  x1, 0x10030      PLIC base
+        0x00100113,  // addi x2, x0, 1
+        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 1
+        0x100002B7,  // lui  x5, 0x10000      UART base
+        0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
+        0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2  (irq_rx = irq_en[1] && !rx_empty)
+        // poll PENDING (not CLAIM: src0 ID=0 is indistinguishable from "none")
+        0x0000A183,  // lw   x3, 0(x1)        PENDING  ← poll
+        0xFE018EE3,  // beq  x3, x0, -4       loop while PENDING=0
+        // drain UART RX FIFO then disable irq_en to guarantee irq_uart_rx=0 before ack
+        0x00452483,  // lw   x9, 4(x5)        read RX_DATA (pops FIFO; x5 = UART base)
+        0x0002A823,  // sw   x0, 0x10(x5)     UART_IRQ_EN = 0  (irq_rx = irq_en[1]&&!rx_empty → 0)
+        // read CLAIM0 — returns 0 (source ID for UART RX)
+        0x0180A183,  // lw   x3, 0x18(x1)     CLAIM0
+        0x00004237,  // lui  x4, 4             x4 = 0x4000
+        0x20020213,  // addi x4, x4, 0x200    x4 = PDATA = 0x4200
+        0x00322023,  // sw   x3, 0(x4)        PDATA = 0
+        0x0030AC23,  // sw   x3, 0x18(x1)     ACK CLAIM0 (irq_uart_rx=0 → PENDING clears and stays 0)
+        0x0000A283,  // lw   x5, 0(x1)        PENDING (should be 0 after ack; overwrites x5)
+        0x00522223,  // sw   x5, 4(x4)        PDATA+4 = 0
+        0x0B300313,  // addi x6, x0, 0xB3     sentinel
+        0x000043B7,  // lui  x7, 4             x7 = DONE_C0 = 0x4000
+        0x0063A023,  // sw   x6, 0(x7)        DONE_C0 = 0xB3
+        0x0000006F,  // spin
+    };
+
+    load_isram(0, prog0, sizeof(prog0)/sizeof(prog0[0]));
+    load_isram(1, spin, 1);
+    load_isram(2, spin, 1);
+    load_isram(3, spin, 1);
+
+    dsram_wr(DONE_C0,    0);
+    dsram_wr(PDATA,      0);
+    dsram_wr(PDATA + 4u, 0);
+    dut->eval();
+    do_reset();
+
+    bool trap_seen = false;
+    bool done_ok   = false;
+
+    // Let Core 0 set up ENABLE0 and enter PENDING poll before the frame arrives
+    for (int i = 0; i < BAUD_DIV; i++) tick();
+
+    // Drive 8N1 frame for 0xA5 — Core 0 is in poll loop
+    const int frame[10] = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 1 };
+    for (int b = 0; b < 10; b++) {
+        dut->uart_rx = frame[b];
+        for (int i = 0; i < BAUD_DIV; i++) {
+            tick();
+            if (dut->trap) trap_seen = true;
+        }
+    }
+    dut->uart_rx = 1;  // return to idle
+
+    // Continue until DONE_C0 or timeout
+    for (int i = 0; i < TIMEOUT; i++) {
+        tick();
+        if (dut->trap) trap_seen = true;
+        if (dsram_rd(DONE_C0) == 0xB3) { done_ok = true; break; }
+    }
+
+    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
+
+    check(done_ok,                           "DONE_C0=0xB3 (Core 0 claimed and acked IRQ)");
+    check(dsram_rd(PDATA)      == 0u,        "PDATA = 0 (CLAIM0 returned source ID 0 for UART RX)");
+    check(dsram_rd(PDATA + 4u) == 0u,        "PDATA+4 = 0 (PENDING cleared after ack)");
+    check((c0 & (1u<<2)) == 0,              "core0_irq[2] = 0 after CLAIM ack");
+    check(!trap_seen,                         "trap[3:0] = 0 throughout");
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 int main(int argc, char **argv) {
@@ -801,6 +1596,19 @@ int main(int argc, char **argv) {
     tc8_0();
     tc8_1();
     tc8_2();
+
+    tc9_0();
+    tc9_1();
+    tc9_2();
+
+    tc10_0();
+    tc10_1();
+    tc10_2();
+
+    tc11_0();
+    tc11_1();
+    tc11_2();
+    tc11_3();
 
     printf("\n============================================\n");
     printf("  TOTAL  PASS: %d   FAIL: %d\n", pass_cnt, fail_cnt);
