@@ -66,7 +66,7 @@
 #include <cstdio>
 #include <string>
 #include "Vmulti_core_top.h"
-#include "Vmulti_core_top___024root.h"
+// Vmulti_core_top___024root.h is Verilator 5.x only; not needed with 4.x --public-flat-rw
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
@@ -122,10 +122,10 @@ static inline int dw(uint32_t byte_addr) {
 // DSRAM backdoor read/write
 // ---------------------------------------------------------------------------
 static uint32_t dsram_rd(uint32_t byte_addr) {
-    return dut->rootp->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)];
+    return dut->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)];
 }
 static void dsram_wr(uint32_t byte_addr, uint32_t val) {
-    dut->rootp->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)] = val;
+    dut->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)] = val;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,10 +137,10 @@ static void load_isram(int core, const uint32_t *prog, int n) {
         for (int i = 0; i < n; i++)           m[i] = prog[i];
     };
     switch (core) {
-        case 0: fill(dut->rootp->multi_core_top__DOT__isram0__DOT__mem); break;
-        case 1: fill(dut->rootp->multi_core_top__DOT__isram1__DOT__mem); break;
-        case 2: fill(dut->rootp->multi_core_top__DOT__isram2__DOT__mem); break;
-        case 3: fill(dut->rootp->multi_core_top__DOT__isram3__DOT__mem); break;
+        case 0: fill(dut->multi_core_top__DOT__isram0__DOT__mem); break;
+        case 1: fill(dut->multi_core_top__DOT__isram1__DOT__mem); break;
+        case 2: fill(dut->multi_core_top__DOT__isram2__DOT__mem); break;
+        case 3: fill(dut->multi_core_top__DOT__isram3__DOT__mem); break;
     }
 }
 
@@ -213,7 +213,7 @@ static void tc7_0() {
     for (int i = 0; i < TIMEOUT; i++) {
         tick();
         if (dut->trap)                                                 trap_seen = true;
-        if (dut->rootp->multi_core_top__DOT__dsram__DOT__mem_ready)   dsram_txn_cnt++;
+        if (dut->multi_core_top__DOT__dsram__DOT__mem_ready)   dsram_txn_cnt++;
         if (dsram_rd(DONE_C0) == 0x70)                                { done_ok = true; break; }
     }
 
@@ -862,7 +862,7 @@ static void tc9_1() {
     for (int i = 0; i < TIMEOUT; i++) {
         tick();
         if (dut->trap) trap_seen = true;
-        uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+        uint8_t irq = (uint8_t)dut->multi_core_top__DOT__irq_timer;
         if (irq & 0xE) irq_hi_clean = false;
         if (dsram_rd(DONE_C0) == 0x90) { done_ok = true; break; }
     }
@@ -872,7 +872,7 @@ static void tc9_1() {
         for (int i = 0; i < 150; i++) {
             tick();
             if (dut->trap) trap_seen = true;
-            uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+            uint8_t irq = (uint8_t)dut->multi_core_top__DOT__irq_timer;
             if (irq & 0xE) irq_hi_clean = false;
             if (irq & 0x1) { irq0_ok = true; irq0_cycle = i; break; }
         }
@@ -1013,7 +1013,7 @@ static void tc9_2() {
         for (int i = 0; i < 400; i++) {
             tick();
             if (dut->trap) trap_seen = true;
-            uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+            uint8_t irq = (uint8_t)dut->multi_core_top__DOT__irq_timer;
             if ((irq & 0xF) == 0xF) { all_irq_ok = true; irq_cycle = i; break; }
         }
     }
@@ -1339,13 +1339,13 @@ static void tc11_0() {
     for (int i = 0; i < 100; i++) {
         tick();
         if (dut->trap) trap_seen = true;
-        if (dut->rootp->multi_core_top__DOT__irq_uart_rx) { irq_rx_seen = true; break; }
+        if (dut->multi_core_top__DOT__irq_uart_rx) { irq_rx_seen = true; break; }
     }
 
-    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
-    uint32_t c1 = dut->rootp->multi_core_top__DOT__core1_irq;
-    uint32_t c2 = dut->rootp->multi_core_top__DOT__core2_irq;
-    uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
+    uint32_t c0 = dut->multi_core_top__DOT__core0_irq;
+    uint32_t c1 = dut->multi_core_top__DOT__core1_irq;
+    uint32_t c2 = dut->multi_core_top__DOT__core2_irq;
+    uint32_t c3 = dut->multi_core_top__DOT__core3_irq;
 
     check(done_ok,                        "DONE_C0=0xB0 (Core 0 configured PLIC ENABLE0)");
     check(irq_rx_seen,                    "irq_uart_rx asserted after UART frame");
@@ -1402,13 +1402,13 @@ static void tc11_1() {
         for (int i = 0; i < 100; i++) {
             tick();
             if (dut->trap) trap_seen = true;
-            uint8_t it = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
+            uint8_t it = (uint8_t)dut->multi_core_top__DOT__irq_timer;
             if ((it >> 1) & 1) { irq_t1_seen = true; t1_cycle = i; break; }
         }
     }
 
-    uint32_t c1      = dut->rootp->multi_core_top__DOT__core1_irq;
-    uint8_t  pending = (uint8_t)dut->rootp->multi_core_top__DOT__plic0__DOT__pending;
+    uint32_t c1      = dut->multi_core_top__DOT__core1_irq;
+    uint8_t  pending = (uint8_t)dut->multi_core_top__DOT__plic0__DOT__pending;
 
     char tbuf[80];
     snprintf(tbuf, sizeof(tbuf),
@@ -1482,10 +1482,10 @@ static void tc11_2() {
         if (dut->trap) trap_seen = true;
     }
 
-    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
-    uint32_t c1 = dut->rootp->multi_core_top__DOT__core1_irq;
-    uint32_t c2 = dut->rootp->multi_core_top__DOT__core2_irq;
-    uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
+    uint32_t c0 = dut->multi_core_top__DOT__core0_irq;
+    uint32_t c1 = dut->multi_core_top__DOT__core1_irq;
+    uint32_t c2 = dut->multi_core_top__DOT__core2_irq;
+    uint32_t c3 = dut->multi_core_top__DOT__core3_irq;
 
     check(done_ok,                        "DONE_C2=0xB2 (Core 2 configured PLIC ENABLE2)");
     check((c2 & (1u<<2)) != 0,           "core2_irq[2] asserted (src0 enabled on core2)");
@@ -1566,7 +1566,7 @@ static void tc11_3() {
         if (dsram_rd(DONE_C0) == 0xB3) { done_ok = true; break; }
     }
 
-    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
+    uint32_t c0 = dut->multi_core_top__DOT__core0_irq;
 
     check(done_ok,                           "DONE_C0=0xB3 (Core 0 claimed and acked IRQ)");
     check(dsram_rd(PDATA)      == 0u,        "PDATA = 0 (CLAIM0 returned source ID 0 for UART RX)");

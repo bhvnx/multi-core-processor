@@ -36,6 +36,8 @@
 #   make wave_periph        — open peripheral routing waveform in GTKWave
 #   make clean              — remove build outputs
 
+.DEFAULT_GOAL := all
+
 VERILATOR  ?= verilator
 IVERILOG   ?= iverilog
 VVP        ?= vvp
@@ -109,8 +111,9 @@ $(TIMER_EXE): $(TIMER_SRC) $(TIMER_TB)
 	$(VERILATOR) $(VFLAGS) $(TIMER_TOP) \
 	    -Mdir $(TIMER_OBJ) \
 	    -I$(RTL_DIR) \
-	    -Wno-UNUSEDSIGNAL \
+	    -Wno-UNUSED \
 	    $(TIMER_SRC) $(TIMER_TB)
+	$(MAKE) -C $(TIMER_OBJ) -f V$(TIMER_TOP).mk V$(TIMER_TOP)
 
 run_sys_timer: $(TIMER_EXE)
 	$(TIMER_EXE)
@@ -136,8 +139,9 @@ $(SPL_EXE): $(SPL_SRC) $(SPL_TB)
 	$(VERILATOR) $(VFLAGS) $(SPL_TOP) \
 	    -Mdir $(SPL_OBJ) \
 	    -I$(RTL_DIR) \
-	    -Wno-UNUSEDSIGNAL \
+	    -Wno-UNUSED \
 	    $(SPL_SRC) $(SPL_TB)
+	$(MAKE) -C $(SPL_OBJ) -f V$(SPL_TOP).mk V$(SPL_TOP)
 
 run_spinlock: $(SPL_EXE)
 	$(SPL_EXE)
@@ -163,8 +167,9 @@ $(PLIC_EXE): $(PLIC_SRC) $(PLIC_TB)
 	$(VERILATOR) $(VFLAGS) $(PLIC_TOP) \
 	    -Mdir $(PLIC_OBJ) \
 	    -I$(RTL_DIR) \
-	    -Wno-UNUSEDSIGNAL \
+	    -Wno-UNUSED \
 	    $(PLIC_SRC) $(PLIC_TB)
+	$(MAKE) -C $(PLIC_OBJ) -f V$(PLIC_TOP).mk V$(PLIC_TOP)
 
 run_plic: $(PLIC_EXE)
 	$(PLIC_EXE)
@@ -199,7 +204,7 @@ wave_uart:
 	$(GTKWAVE) $(UART_VCD) &
 
 # -----------------------------------------------------------------------
-VFLAGS     = --cc --exe --build \
+VFLAGS     = --cc --exe \
              -Wall \
              --trace \
              --top-module
@@ -213,7 +218,6 @@ $(PERIPH_EXE): $(INTG_SRCS) $(PERIPH_TB)
 	    --public-flat-rw \
 	    -GISRAM_AWIDTH=10 \
 	    -GDSRAM_AWIDTH=14 \
-	    -Wno-UNUSEDSIGNAL \
 	    -Wno-UNUSED \
 	    -Wno-DECLFILENAME \
 	    -Wno-PINCONNECTEMPTY \
@@ -221,9 +225,8 @@ $(PERIPH_EXE): $(INTG_SRCS) $(PERIPH_TB)
 	    -Wno-BLKSEQ \
 	    -Wno-CASEINCOMPLETE \
 	    -Wno-CASEX \
-	    -Wno-SYMRSVDWORD \
-	    -Wno-GENUNNAMED \
 	    $(INTG_SRCS) $(PERIPH_TB)
+	$(MAKE) -C $(PERIPH_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
 
 run_periph: $(PERIPH_EXE)
 	$(PERIPH_EXE)
@@ -233,10 +236,48 @@ periph: build_periph run_periph
 wave_periph:
 	$(GTKWAVE) $(PERIPH_VCD) &
 
+# -----------------------------------------------------------------------
+# hello firmware simulation (TC-9.0)
+# Shares the same Verilated RTL as the periph testbench.
+# -----------------------------------------------------------------------
+HELLO_TB    = $(TB_DIR)/bench/tb_hello_fw.cpp
+HELLO_OBJ   = obj_dir_hello
+HELLO_EXE   = $(HELLO_OBJ)/V$(INTG_TOP)
+HELLO_VCD   = hello_fw.vcd
+HELLO_BIN   = ../sw/apps/hello/hello.bin
+
+build_hello: $(HELLO_EXE)
+
+$(HELLO_EXE): $(INTG_SRCS) $(HELLO_TB)
+	$(VERILATOR) $(VFLAGS) $(INTG_TOP) \
+	    -Mdir $(HELLO_OBJ) \
+	    -I../rtl \
+	    --public-flat-rw \
+	    -GISRAM_AWIDTH=10 \
+	    -GDSRAM_AWIDTH=14 \
+	    -Wno-UNUSED \
+	    -Wno-DECLFILENAME \
+	    -Wno-PINCONNECTEMPTY \
+	    -Wno-PINMISSING \
+	    -Wno-BLKSEQ \
+	    -Wno-CASEINCOMPLETE \
+	    -Wno-CASEX \
+	    $(INTG_SRCS) $(HELLO_TB)
+	$(MAKE) -C $(HELLO_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
+
+run_hello: $(HELLO_EXE)
+	$(HELLO_EXE) $(HELLO_BIN)
+
+hello: build_hello run_hello
+
+wave_hello:
+	$(GTKWAVE) $(HELLO_VCD) &
+
 .PHONY: all build build_sram build_intg build_periph build_uart build_sys_timer build_spinlock build_plic \
-        run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic \
-        sram intg periph uart sys_timer spinlock plic \
-        wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic clean
+        build_hello \
+        run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic run_hello \
+        sram intg periph uart sys_timer spinlock plic hello \
+        wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic wave_hello clean
 
 # Default target: bus_arbiter
 all: build run build_sram run_sram
@@ -245,6 +286,7 @@ build: $(ARB_EXE)
 
 $(ARB_EXE): $(ARB_SRC) $(ARB_TB)
 	$(VERILATOR) $(VFLAGS) $(ARB_TOP) -Mdir $(ARB_OBJ) $(ARB_SRC) $(ARB_TB)
+	$(MAKE) -C $(ARB_OBJ) -f V$(ARB_TOP).mk V$(ARB_TOP)
 
 run: $(ARB_EXE)
 	$(ARB_EXE)
@@ -255,8 +297,9 @@ $(SRAM_EXE): $(SRAM_SRC) $(SRAM_TB)
 	$(VERILATOR) $(VFLAGS) $(SRAM_TOP) \
 	    -Mdir $(SRAM_OBJ) \
 	    -GSRAM_AWIDTH=8 \
-	    -Wno-UNUSEDSIGNAL \
+	    -Wno-UNUSED \
 	    $(SRAM_SRC) $(SRAM_TB)
+	$(MAKE) -C $(SRAM_OBJ) -f V$(SRAM_TOP).mk V$(SRAM_TOP)
 
 run_sram: $(SRAM_EXE)
 	$(SRAM_EXE)
@@ -275,7 +318,6 @@ $(INTG_EXE): $(INTG_SRCS) $(INTG_TB)
 	    --public-flat-rw \
 	    -GISRAM_AWIDTH=10 \
 	    -GDSRAM_AWIDTH=14 \
-	    -Wno-UNUSEDSIGNAL \
 	    -Wno-UNUSED \
 	    -Wno-DECLFILENAME \
 	    -Wno-PINCONNECTEMPTY \
@@ -283,9 +325,8 @@ $(INTG_EXE): $(INTG_SRCS) $(INTG_TB)
 	    -Wno-BLKSEQ \
 	    -Wno-CASEINCOMPLETE \
 	    -Wno-CASEX \
-	    -Wno-SYMRSVDWORD \
-	    -Wno-GENUNNAMED \
 	    $(INTG_SRCS) $(INTG_TB)
+	$(MAKE) -C $(INTG_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
 
 run_intg: $(INTG_EXE)
 	$(INTG_EXE)
@@ -306,4 +347,5 @@ clean:
 	       $(UART_EXE) $(UART_VCD) \
 	       $(TIMER_OBJ) $(TIMER_VCD) \
 	       $(SPL_OBJ) $(SPL_VCD) \
-	       $(PLIC_OBJ) $(PLIC_VCD)
+	       $(PLIC_OBJ) $(PLIC_VCD) \
+	       $(HELLO_OBJ) $(HELLO_VCD)
