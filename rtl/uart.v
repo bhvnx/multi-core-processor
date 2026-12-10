@@ -91,7 +91,7 @@ reg [ADDR_BITS  :0]  tx_cnt;   // extra bit handles full vs. empty
 wire tx_full  = (tx_cnt == DEPTH);
 wire tx_empty = (tx_cnt == 0);
 
-wire tx_push = mem_valid && (mem_wstrb != 4'b0) &&
+wire tx_push = mem_valid && !mem_ready && (mem_wstrb != 4'b0) &&
                (mem_addr == `UART_TX_DATA) && !tx_full;
 wire tx_pop;   // asserted by TX FSM when it latches the next byte
 
@@ -197,7 +197,7 @@ wire rx_empty = (rx_cnt == 0);
 wire        rx_push;
 wire [ 9:0] rx_push_data;
 // Pop: bus read of RX_DATA
-wire rx_pop = mem_valid && (mem_wstrb == 4'b0) &&
+wire rx_pop = mem_valid && !mem_ready && (mem_wstrb == 4'b0) &&
               (mem_addr == `UART_RX_DATA) && !rx_empty;
 
 always @(posedge clk) begin
