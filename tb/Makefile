@@ -225,6 +225,7 @@ $(PERIPH_EXE): $(INTG_SRCS) $(PERIPH_TB)
 	    -Wno-BLKSEQ \
 	    -Wno-CASEINCOMPLETE \
 	    -Wno-CASEX \
+	    -Wno-GENUNNAMED \
 	    $(INTG_SRCS) $(PERIPH_TB)
 	$(MAKE) -C $(PERIPH_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
 
@@ -262,6 +263,7 @@ $(HELLO_EXE): $(INTG_SRCS) $(HELLO_TB)
 	    -Wno-BLKSEQ \
 	    -Wno-CASEINCOMPLETE \
 	    -Wno-CASEX \
+	    -Wno-GENUNNAMED \
 	    $(INTG_SRCS) $(HELLO_TB)
 	$(MAKE) -C $(HELLO_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
 
@@ -325,6 +327,7 @@ $(INTG_EXE): $(INTG_SRCS) $(INTG_TB)
 	    -Wno-BLKSEQ \
 	    -Wno-CASEINCOMPLETE \
 	    -Wno-CASEX \
+	    -Wno-GENUNNAMED \
 	    $(INTG_SRCS) $(INTG_TB)
 	$(MAKE) -C $(INTG_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
 

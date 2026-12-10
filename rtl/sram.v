@@ -32,8 +32,8 @@ module sram #(
 );
     localparam DEPTH = 1 << SRAM_AWIDTH;
 
-    // Storage array — 32-bit words
-    reg [31:0] mem [0:DEPTH-1];
+    // Storage array — force Vivado to use block RAM (RAMB36E1)
+    (* ram_style = "block" *) reg [31:0] mem [0:DEPTH-1];
 
     // Word index: drop the two byte-select LSBs, take SRAM_AWIDTH bits
     wire [SRAM_AWIDTH-1:0] word_addr = mem_addr[SRAM_AWIDTH+1:2];
