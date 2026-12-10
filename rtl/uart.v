@@ -219,6 +219,7 @@ always @(posedge clk) begin
         if  (rx_push && !rx_full && !rx_pop) rx_cnt <= rx_cnt + 1;
         if (!rx_push &&                rx_pop) rx_cnt <= rx_cnt - 1;
         // push + pop at same time: count unchanged
+        if (status_clr) rx_ovf <= 1'b0;
     end
 end
 
@@ -331,6 +332,11 @@ always @(posedge clk) begin
             end
 
         endcase
+        // Clear sticky flags when firmware writes UART_STATUS (clear wins over same-cycle set)
+        if (status_clr) begin
+            frame_err         <= 1'b0;
+            parity_err_sticky <= 1'b0;
+        end
     end
 end
 
@@ -339,6 +345,9 @@ end
 // =========================================================================
 wire bus_wr = mem_valid && (mem_wstrb != 4'b0);
 wire bus_rd = mem_valid && (mem_wstrb == 4'b0);
+// Firmware write to STATUS register — clears sticky flags (one-cycle pulse)
+wire status_clr = mem_valid && !mem_ready && (mem_wstrb != 4'b0) &&
+                  (mem_addr == `UART_STATUS);
 
 always @(posedge clk) begin
     if (!resetn) begin
@@ -366,12 +375,6 @@ always @(posedge clk) begin
                 end
 
                 `UART_STATUS: begin
-                    if (bus_wr) begin
-                        // Any write clears sticky error flags
-                        frame_err         <= 1'b0;
-                        parity_err_sticky <= 1'b0;
-                        rx_ovf            <= 1'b0;
-                    end
                     mem_rdata <= {25'd0,
                                   rx_ovf,
                                   parity_err_sticky,
