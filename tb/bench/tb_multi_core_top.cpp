@@ -39,7 +39,7 @@
 #include <cstdio>
 #include <string>
 #include "Vmulti_core_top.h"
-#include "Vmulti_core_top___024root.h"
+// Vmulti_core_top___024root.h is Verilator 5.x only; not needed with 4.x --public-flat-rw
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
@@ -97,13 +97,13 @@ static inline int dw(uint32_t byte_addr) {
 
 // ---------------------------------------------------------------------------
 // DSRAM backdoor read/write
-// In Verilator 5.x with --public-flat-rw, internal signals live on rootp.
+// With --public-flat-rw, Verilator 4.x exposes internal signals directly on dut->.
 // ---------------------------------------------------------------------------
 static uint32_t dsram_rd(uint32_t byte_addr) {
-    return dut->rootp->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)];
+    return dut->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)];
 }
 static void dsram_wr(uint32_t byte_addr, uint32_t val) {
-    dut->rootp->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)] = val;
+    dut->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)] = val;
 }
 
 // ---------------------------------------------------------------------------
@@ -116,10 +116,10 @@ static void load_isram(int core, const uint32_t *prog, int n) {
         for (int i = 0; i < n; i++)           m[i] = prog[i];
     };
     switch (core) {
-        case 0: fill(dut->rootp->multi_core_top__DOT__isram0__DOT__mem); break;
-        case 1: fill(dut->rootp->multi_core_top__DOT__isram1__DOT__mem); break;
-        case 2: fill(dut->rootp->multi_core_top__DOT__isram2__DOT__mem); break;
-        case 3: fill(dut->rootp->multi_core_top__DOT__isram3__DOT__mem); break;
+        case 0: fill(dut->multi_core_top__DOT__isram0__DOT__mem); break;
+        case 1: fill(dut->multi_core_top__DOT__isram1__DOT__mem); break;
+        case 2: fill(dut->multi_core_top__DOT__isram2__DOT__mem); break;
+        case 3: fill(dut->multi_core_top__DOT__isram3__DOT__mem); break;
     }
 }
 
@@ -171,7 +171,7 @@ static void tc1_0() {
     for (int i = 0; i < 500; i++) {
         tick();
         if (dut->trap)                                            trap_seen = true;
-        if (dut->rootp->multi_core_top__DOT__dsram__DOT__mem_ready) dsram_txn_cnt++;
+        if (dut->multi_core_top__DOT__dsram__DOT__mem_ready) dsram_txn_cnt++;
         if (dsram_rd(DONE_C0) == 0xAA)                           sentinel_ok = true;
     }
 

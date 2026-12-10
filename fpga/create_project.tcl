@@ -1,0 +1,76 @@
+# ============================================================================
+# create_project.tcl — Vivado 2022.x project for multi-core PicoRV32
+#                      Target: Digilent Zybo Z7-20 (xc7z020clg400-1)
+#
+# Usage (Vivado Tcl console or batch mode):
+#   cd <repo_root>
+#   vivado -mode batch -source fpga/create_project.tcl
+#   -- or --
+#   source fpga/create_project.tcl   (from Vivado Tcl console)
+# ============================================================================
+
+set project_name "multi_core_top"
+set project_dir  "./vivado_project"
+set part         "xc7z020clg400-1"
+
+# Create project
+create_project $project_name $project_dir -part $part -force
+
+# Set project properties
+set_property simulator_language Verilog [current_project]
+set_property target_language    Verilog [current_project]
+
+# ---------------------------------------------------------------------------
+# RTL sources
+# ---------------------------------------------------------------------------
+# Verilog header (memory_map.vh) is in rtl/ — add as include dir
+set_property include_dirs [list [file normalize rtl]] [current_fileset]
+
+# Add all RTL files
+add_files -norecurse [glob rtl/*.v]
+
+# FPGA wrapper (top_zybo.v)
+add_files -norecurse [list fpga/top_zybo.v]
+
+# Mark picorv32.v as not needing synthesis warnings about Xilinx primitives
+set_property file_type {Verilog} [get_files rtl/picorv32.v]
+
+# ---------------------------------------------------------------------------
+# Constraints
+# ---------------------------------------------------------------------------
+add_files -fileset constrs_1 -norecurse fpga/zybo_z7.xdc
+
+# ---------------------------------------------------------------------------
+# Top module
+# ---------------------------------------------------------------------------
+set_property top top_zybo [current_fileset]
+update_compile_order -fileset sources_1
+
+# ---------------------------------------------------------------------------
+# Synthesis settings
+# ---------------------------------------------------------------------------
+set_property strategy "Vivado Synthesis Defaults" [get_runs synth_1]
+# Flatten hierarchy: "none" preserves hierarchy for ILA insertion later
+set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY none \
+    [get_runs synth_1]
+
+# ---------------------------------------------------------------------------
+# Implementation settings
+# ---------------------------------------------------------------------------
+set_property strategy "Performance_ExplorePostRoutePhysOpt" [get_runs impl_1]
+
+# ---------------------------------------------------------------------------
+# Optional: launch synthesis now (comment out to open GUI first)
+# ---------------------------------------------------------------------------
+# launch_runs synth_1 -jobs 4
+# wait_on_run synth_1
+# if {[get_property PROGRESS [get_runs synth_1]] != "100%"} {
+#     error "Synthesis failed"
+# }
+# launch_runs impl_1 -to_step write_bitstream -jobs 4
+# wait_on_run impl_1
+
+# ---------------------------------------------------------------------------
+# Open GUI
+# ---------------------------------------------------------------------------
+start_gui
