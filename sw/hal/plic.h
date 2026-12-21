@@ -14,7 +14,7 @@ static inline void plic_disable(unsigned core, unsigned src) {
 }
 
 /* Read and claim the highest-priority pending+enabled source for core.
-   Returns source ID (0-7), or 0xFF if none. */
+   Returns source ID (1-7), or 0 if none. */
 static inline unsigned plic_claim(unsigned core) {
     uint32_t id = MMIO32(PLIC_CLAIM(core));
     return (unsigned)id;

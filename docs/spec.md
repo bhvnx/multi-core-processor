@@ -210,7 +210,7 @@ Offsets `0x20–0xFF` reserved for up to 56 additional locks (Q5 open — 8 lock
 | `0x08` | `ENABLE1` | R/W | enable mask for core 1 |
 | `0x0C` | `ENABLE2` | R/W | enable mask for core 2 |
 | `0x10` | `ENABLE3` | R/W | enable mask for core 3 |
-| `0x14` | `PRIORITY` | R/W | 4-bit priority per source, packed: bits[3:0]=src0…bits[31:28]=src7 |
+| `0x14` | `PRIORITY` | R/W | 4-bit priority per source, packed: bits[3:0]=unused…bits[31:28]=src7 |
 | `0x18` | `CLAIM0` | R/W | core 0: read=highest pending enabled source ID (0=none); write=ack |
 | `0x1C` | `CLAIM1` | R/W | core 1 |
 | `0x20` | `CLAIM2` | R/W | core 2 |
@@ -222,13 +222,12 @@ Offsets `0x20–0xFF` reserved for up to 56 additional locks (Q5 open — 8 lock
 
 | ID | Source |
 |---|---|
-| 0 | UART RX data available |
-| 1 | UART TX FIFO empty |
-| 2 | Timer MTIMECMP match — core 0 |
-| 3 | Timer MTIMECMP match — core 1 |
-| 4 | Timer MTIMECMP match — core 2 |
-| 5 | Timer MTIMECMP match — core 3 |
-| 6–7 | Reserved — Phase 2 (GPIO, SPI) |
+| 0 | *(reserved)* — CLAIM value 0 means no interrupt |
+| 1 | UART RX data available |
+| 2 | UART TX FIFO empty |
+| 3–7 | Reserved — Phase 2 (GPIO, SPI) |
+
+> Timer IRQs are not PLIC sources: `irq_timer[N]` drives core N's `IRQ[0]` directly (§6).
 
 ---
 

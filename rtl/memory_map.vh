@@ -112,7 +112,7 @@
 `define PLIC_ENABLE2        8'h0C   // R/W  enable mask for core 2; reset=0
 `define PLIC_ENABLE3        8'h10   // R/W  enable mask for core 3; reset=0
 `define PLIC_PRIORITY       8'h14   // R/W  4-bit priority per source, packed:
-                                    //      bits[3:0]=src0 … bits[31:28]=src7
+                                    //      bits[3:0]=unused … bits[31:28]=src7
 `define PLIC_CLAIM0         8'h18   // R/W  core 0: read=highest pending enabled ID (0=none); write=ack
 `define PLIC_CLAIM1         8'h1C   // R/W  core 1
 `define PLIC_CLAIM2         8'h20   // R/W  core 2
@@ -120,13 +120,11 @@
                                     // 0x28–0xFF reserved
 
 // PLIC interrupt source IDs
-`define PLIC_SRC_UART_RX    3'd0    // UART RX data available
-`define PLIC_SRC_UART_TX    3'd1    // UART TX FIFO empty
-`define PLIC_SRC_TIMER0     3'd2    // timer MTIMECMP match for core 0
-`define PLIC_SRC_TIMER1     3'd3    // timer MTIMECMP match for core 1
-`define PLIC_SRC_TIMER2     3'd4    // timer MTIMECMP match for core 2
-`define PLIC_SRC_TIMER3     3'd5    // timer MTIMECMP match for core 3
-                                    // sources 6–7 reserved for Phase 2 (GPIO, SPI)
+                                    // source 0 reserved: CLAIM value 0 means "none"
+`define PLIC_SRC_UART_RX    3'd1    // UART RX data available
+`define PLIC_SRC_UART_TX    3'd2    // UART TX FIFO empty
+                                    // sources 3–7 reserved for Phase 2 (GPIO, SPI, ...)
+                                    // Timer IRQs are NOT PLIC sources: irq_timer[N] drives core N's IRQ[0] directly
 
 // =========================================================================
 // PicoRV32 IRQ line assignments

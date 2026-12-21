@@ -1280,7 +1280,7 @@ static void tc10_2() {
 // ---------------------------------------------------------------------------
 
 // TC-11.0: UART_RX_IRQ_ROUTED_THROUGH_PLIC_TO_CORE0
-// Core 0 enables PLIC source 0 (UART RX), then spins.
+// Core 0 enables PLIC source 1 (UART RX), then spins.
 // Testbench drives one UART frame; checks irq_uart_rx and core0_irq[2] assert,
 // while core1-3 irq[2] remain 0.
 static void tc11_0() {
@@ -1290,8 +1290,8 @@ static void tc11_0() {
     static const uint32_t spin[]  = { 0x0000006F };
     static const uint32_t prog0[] = {
         0x100300B7,  // lui  x1, 0x10030      PLIC base 0x10030000
-        0x00100113,  // addi x2, x0, 1        source 0 enable bit
-        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 1 (src0=UART RX)
+        0x00200113,  // addi x2, x0, 2        source 1 enable bit
+        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 2 (src1=UART RX)
         0x100002B7,  // lui  x5, 0x10000      UART base 0x10000000
         0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
         0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2  (irq_rx = irq_en[1] && !rx_empty)
@@ -1349,7 +1349,7 @@ static void tc11_0() {
 
     check(done_ok,                        "DONE_C0=0xB0 (Core 0 configured PLIC ENABLE0)");
     check(irq_rx_seen,                    "irq_uart_rx asserted after UART frame");
-    check((c0 & (1u<<2)) != 0,           "core0_irq[2] asserted (src0 enabled on core0)");
+    check((c0 & (1u<<2)) != 0,           "core0_irq[2] asserted (src1 enabled on core0)");
     check((c1 & (1u<<2)) == 0,           "core1_irq[2] = 0 (ENABLE1 not configured)");
     check((c2 & (1u<<2)) == 0,           "core2_irq[2] = 0 (ENABLE2 not configured)");
     check((c3 & (1u<<2)) == 0,           "core3_irq[2] = 0 (ENABLE3 not configured)");
@@ -1424,7 +1424,7 @@ static void tc11_1() {
 }
 
 // TC-11.2: PER_CORE_PLIC_ENABLE_MASK_ISOLATES_IRQ
-// Core 2 enables PLIC source 0 on ENABLE2 only; testbench drives one UART frame.
+// Core 2 enables PLIC source 1 on ENABLE2 only; testbench drives one UART frame.
 // Verifies core2_irq[2] asserts while other cores' irq[2] stay 0.
 static void tc11_2() {
     printf("\n--- TC-11.2: PER_CORE_PLIC_ENABLE_MASK_ISOLATES_IRQ ---\n");
@@ -1433,8 +1433,8 @@ static void tc11_2() {
     static const uint32_t spin[]  = { 0x0000006F };
     static const uint32_t prog2[] = {
         0x100300B7,  // lui  x1, 0x10030      PLIC base
-        0x00100113,  // addi x2, x0, 1        source 0 enable bit
-        0x0020A623,  // sw   x2, 0x0C(x1)     ENABLE2 = 1 (src0 on core 2 only)
+        0x00200113,  // addi x2, x0, 2        source 1 enable bit
+        0x0020A623,  // sw   x2, 0x0C(x1)     ENABLE2 = 2 (src1 on core 2 only)
         0x100002B7,  // lui  x5, 0x10000      UART base
         0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
         0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2
@@ -1488,7 +1488,7 @@ static void tc11_2() {
     uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
 
     check(done_ok,                        "DONE_C2=0xB2 (Core 2 configured PLIC ENABLE2)");
-    check((c2 & (1u<<2)) != 0,           "core2_irq[2] asserted (src0 enabled on core2)");
+    check((c2 & (1u<<2)) != 0,           "core2_irq[2] asserted (src1 enabled on core2)");
     check((c0 & (1u<<2)) == 0,           "core0_irq[2] = 0 (ENABLE0 not set)");
     check((c1 & (1u<<2)) == 0,           "core1_irq[2] = 0 (ENABLE1 not set)");
     check((c3 & (1u<<2)) == 0,           "core3_irq[2] = 0 (ENABLE3 not set)");
@@ -1496,9 +1496,8 @@ static void tc11_2() {
 }
 
 // TC-11.3: PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE
-// Core 0 enables src0, polls PENDING (not CLAIM — src0 returns 0 for both
-// "claimed" and "none pending"), drains the UART FIFO to de-assert irq_uart_rx,
-// reads CLAIM0 (= 0), writes ack, verifies PENDING clears.
+// Core 0 enables src1, polls CLAIM0 until non-zero, drains the UART FIFO to
+// de-assert irq_uart_rx, reads CLAIM0 (= 1), writes ack, verifies PENDING clears.
 static void tc11_3() {
     printf("\n--- TC-11.3: PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE ---\n");
     tc_begin("TC-11.3");
@@ -1506,22 +1505,22 @@ static void tc11_3() {
     static const uint32_t spin[]  = { 0x0000006F };
     static const uint32_t prog0[] = {
         0x100300B7,  // lui  x1, 0x10030      PLIC base
-        0x00100113,  // addi x2, x0, 1
-        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 1
+        0x00200113,  // addi x2, x0, 2        source 1 enable bit
+        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 2
         0x100002B7,  // lui  x5, 0x10000      UART base
         0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
         0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2  (irq_rx = irq_en[1] && !rx_empty)
-        // poll PENDING (not CLAIM: src0 ID=0 is indistinguishable from "none")
-        0x0000A183,  // lw   x3, 0(x1)        PENDING  ← poll
-        0xFE018EE3,  // beq  x3, x0, -4       loop while PENDING=0
+        // poll CLAIM0 (0 = none, so UART RX reads as 1)
+        0x0180A183,  // lw   x3, 0x18(x1)     CLAIM0  ← poll
+        0xFE018EE3,  // beq  x3, x0, -4       loop while CLAIM0=0
         // drain UART RX FIFO then disable irq_en to guarantee irq_uart_rx=0 before ack
         0x00452483,  // lw   x9, 4(x5)        read RX_DATA (pops FIFO; x5 = UART base)
         0x0002A823,  // sw   x0, 0x10(x5)     UART_IRQ_EN = 0  (irq_rx = irq_en[1]&&!rx_empty → 0)
-        // read CLAIM0 — returns 0 (source ID for UART RX)
+        // read CLAIM0 — returns 1 (source ID for UART RX)
         0x0180A183,  // lw   x3, 0x18(x1)     CLAIM0
         0x00004237,  // lui  x4, 4             x4 = 0x4000
         0x20020213,  // addi x4, x4, 0x200    x4 = PDATA = 0x4200
-        0x00322023,  // sw   x3, 0(x4)        PDATA = 0
+        0x00322023,  // sw   x3, 0(x4)        PDATA = 1
         0x0030AC23,  // sw   x3, 0x18(x1)     ACK CLAIM0 (irq_uart_rx=0 → PENDING clears and stays 0)
         0x0000A283,  // lw   x5, 0(x1)        PENDING (should be 0 after ack; overwrites x5)
         0x00522223,  // sw   x5, 4(x4)        PDATA+4 = 0
@@ -1545,7 +1544,7 @@ static void tc11_3() {
     bool trap_seen = false;
     bool done_ok   = false;
 
-    // Let Core 0 set up ENABLE0 and enter PENDING poll before the frame arrives
+    // Let Core 0 set up ENABLE0 and enter CLAIM poll before the frame arrives
     for (int i = 0; i < BAUD_DIV; i++) tick();
 
     // Drive 8N1 frame for 0xA5 — Core 0 is in poll loop
@@ -1569,7 +1568,7 @@ static void tc11_3() {
     uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
 
     check(done_ok,                           "DONE_C0=0xB3 (Core 0 claimed and acked IRQ)");
-    check(dsram_rd(PDATA)      == 0u,        "PDATA = 0 (CLAIM0 returned source ID 0 for UART RX)");
+    check(dsram_rd(PDATA)      == 1u,        "PDATA = 1 (CLAIM0 returned source ID 1 for UART RX)");
     check(dsram_rd(PDATA + 4u) == 0u,        "PDATA+4 = 0 (PENDING cleared after ack)");
     check((c0 & (1u<<2)) == 0,              "core0_irq[2] = 0 after CLAIM ack");
     check(!trap_seen,                         "trap[3:0] = 0 throughout");
