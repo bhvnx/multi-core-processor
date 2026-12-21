@@ -26,7 +26,7 @@ module top_zybo #(
 // ---------------------------------------------------------------------------
 // MMCM: 125 MHz → 50 MHz
 // ---------------------------------------------------------------------------
-wire clk50_unbuf, clk_fb, locked;
+wire clk50_unbuf, clk50, clk_fb, locked;
 
 MMCME2_BASE #(
     .BANDWIDTH          ("OPTIMIZED"),

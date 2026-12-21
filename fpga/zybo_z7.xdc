@@ -11,11 +11,10 @@
 set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS33} [get_ports sysclk]
 create_clock -period 8.000 -name sysclk -waveform {0.000 4.000} [get_ports sysclk]
 
-# Generated 50 MHz clock from MMCM (used for all internal timing)
-create_generated_clock -name clk50 \
-    -source [get_pins mmcm_inst/CLKIN1] \
-    -multiply_by 8 -divide_by 20 \
-    [get_pins mmcm_inst/CLKOUT0]
+# 50 MHz MMCM output: Vivado derives it from the MMCM settings automatically;
+# this only renames the derived clock to clk50 (no -source/-multiply/-divide,
+# which would override the derivation and trigger Timing 38-3).
+create_generated_clock -name clk50 [get_pins mmcm_inst/CLKOUT0]
 
 # ----------------------------------------------------------------------------
 # Reset — BTN0 (active-high)
