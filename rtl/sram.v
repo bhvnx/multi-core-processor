@@ -2,8 +2,8 @@
  * sram.v — Synchronous single-port SRAM with PicoRV32 valid/ready interface
  *
  * Parameterised for both use cases in this design:
- *   - Per-core private instruction SRAM  (SRAM_AWIDTH = 14 → 16 KB)
- *   - Shared data SRAM                   (SRAM_AWIDTH = 16 → 64 KB)
+ *   - Per-core private instruction SRAM  (SRAM_AWIDTH = 12 → 4K words = 16 KB)
+ *   - Shared data SRAM                   (SRAM_AWIDTH = 14 → 16K words = 64 KB)
  *
  * Interface:
  *   mem_valid / mem_ready  — standard PicoRV32 handshake
@@ -19,7 +19,7 @@
 `timescale 1 ns / 1 ps
 
 module sram #(
-    parameter SRAM_AWIDTH = 14,  // word address bits; depth = 2^SRAM_AWIDTH words
+    parameter SRAM_AWIDTH = 12,  // word address bits; depth = 2^SRAM_AWIDTH words
     parameter INIT_FILE   = ""   // optional $readmemh image, one 32-bit word per line
 ) (
     input  wire        clk,

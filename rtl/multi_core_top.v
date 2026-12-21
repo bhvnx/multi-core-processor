@@ -23,8 +23,8 @@
 `timescale 1 ns / 1 ps
 
 module multi_core_top #(
-    parameter ISRAM_AWIDTH = 14,   // 16 KB per-core instruction SRAM
-    parameter DSRAM_AWIDTH = 16,   // 64 KB shared data SRAM
+    parameter ISRAM_AWIDTH = 12,   // 2^12 words = 16 KB per-core instruction SRAM
+    parameter DSRAM_AWIDTH = 14,   // 2^14 words = 64 KB shared data SRAM
     parameter ISRAM_INIT_FILE = "" // $readmemh image loaded into all four ISRAMs
 ) (
     input  wire       clk,
