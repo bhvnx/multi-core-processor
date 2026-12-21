@@ -205,21 +205,16 @@ always @(posedge clk) begin
         rx_wr  <= 0;
         rx_rd  <= 0;
         rx_cnt <= 0;
-        rx_ovf <= 0;
     end else begin
-        if (rx_push) begin
-            if (!rx_full) begin
-                rx_fifo[rx_wr] <= rx_push_data;
-                rx_wr          <= rx_wr + 1;
-            end else begin
-                rx_ovf <= 1'b1;   // sticky overflow flag
-            end
+        // A push while full drops the byte; rx_ovf is set in the sticky-flag block below
+        if (rx_push && !rx_full) begin
+            rx_fifo[rx_wr] <= rx_push_data;
+            rx_wr          <= rx_wr + 1;
         end
         if (rx_pop) rx_rd <= rx_rd + 1;
         if  (rx_push && !rx_full && !rx_pop) rx_cnt <= rx_cnt + 1;
         if (!rx_push &&                rx_pop) rx_cnt <= rx_cnt - 1;
         // push + pop at same time: count unchanged
-        if (status_clr) rx_ovf <= 1'b0;
     end
 end
 
@@ -259,8 +254,6 @@ always @(posedge clk) begin
         rx_par        <= 1'b0;
         rx_ferr       <= 1'b0;
         rx_perr       <= 1'b0;
-        frame_err     <= 1'b0;
-        parity_err_sticky <= 1'b0;
     end else begin
         case (rx_state)
 
@@ -316,10 +309,9 @@ always @(posedge clk) begin
                 if (baud_rx) begin
                     rx_sample_cnt <= rx_sample_cnt + 1;
                     if (rx_sample_cnt == 3'd3) begin
-                        rx_ferr           <= !rx_in;        // stop bit must be 1
-                        frame_err         <= frame_err | !rx_in;
-                        parity_err_sticky <= parity_err_sticky | rx_perr;
-                        rx_state          <= RX_DONE;
+                        rx_ferr  <= !rx_in;        // stop bit must be 1
+                        rx_state <= RX_DONE;
+                        // sticky FRAME_ERR / PARITY_ERR are set in the sticky-flag block below
                     end
                 end
             end
@@ -332,11 +324,45 @@ always @(posedge clk) begin
             end
 
         endcase
-        // Clear sticky flags when firmware writes UART_STATUS (clear wins over same-cycle set)
-        if (status_clr) begin
-            frame_err         <= 1'b0;
-            parity_err_sticky <= 1'b0;
-        end
+    end
+end
+
+// =========================================================================
+// Sticky error flags — STATUS[6:4], write-1-to-clear
+//
+// Set events (single-cycle pulses):
+//   FRAME_ERR  — stop bit sampled as 0
+//   PARITY_ERR — parity mismatch on the frame whose stop bit is being sampled
+//   RX_OVF     — a completed frame arrived while the RX FIFO was full
+//
+// Clear: a bus write to STATUS clears each flag whose bit is 1 in wdata.
+// Bits [6:4] live in byte lane 0, so the write must enable mem_wstrb[0].
+// Writing 0 to a bit leaves it unchanged.
+//
+// A set in the same cycle as a clear wins, so an error that arrives while
+// firmware is clearing an earlier one is never lost.
+// =========================================================================
+wire rx_stop_sample = (rx_state == RX_STOP) && baud_rx && (rx_sample_cnt == 3'd3);
+
+wire set_frame_err  = rx_stop_sample && !rx_in;
+wire set_parity_err = rx_stop_sample &&  rx_perr;
+wire set_rx_ovf     = rx_push && rx_full;
+
+wire status_w1c = mem_valid && !mem_ready && mem_wstrb[0] &&
+                  (mem_addr == `UART_STATUS);
+wire clr_frame_err  = status_w1c && mem_wdata[4];
+wire clr_parity_err = status_w1c && mem_wdata[5];
+wire clr_rx_ovf     = status_w1c && mem_wdata[6];
+
+always @(posedge clk) begin
+    if (!resetn) begin
+        frame_err         <= 1'b0;
+        parity_err_sticky <= 1'b0;
+        rx_ovf            <= 1'b0;
+    end else begin
+        frame_err         <= set_frame_err  | (frame_err         & ~clr_frame_err);
+        parity_err_sticky <= set_parity_err | (parity_err_sticky & ~clr_parity_err);
+        rx_ovf            <= set_rx_ovf     | (rx_ovf            & ~clr_rx_ovf);
     end
 end
 
@@ -345,9 +371,6 @@ end
 // =========================================================================
 wire bus_wr = mem_valid && (mem_wstrb != 4'b0);
 wire bus_rd = mem_valid && (mem_wstrb == 4'b0);
-// Firmware write to STATUS register — clears sticky flags (one-cycle pulse)
-wire status_clr = mem_valid && !mem_ready && (mem_wstrb != 4'b0) &&
-                  (mem_addr == `UART_STATUS);
 
 always @(posedge clk) begin
     if (!resetn) begin

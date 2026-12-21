@@ -250,7 +250,7 @@ Cycle 4340:       uart_rx = 1  (idle)
 - RX_OVF set from T-RXF-03
 - Drain FIFO by reading RX_DATA 16 times
 - Verify STATUS[6] still = 1 (sticky, not cleared by reads)
-- Write any value to STATUS (`mem_addr=0x08, mem_wstrb!=0`)
+- Write `0x40` to STATUS (`mem_addr=0x08, mem_wstrb[0]=1`) — write-1-to-clear
 - Verify STATUS[6] = 0
 
 **T-RXF-05 — FIFO ordering**
@@ -288,17 +288,34 @@ Cycle 4340:       uart_rx = 1  (idle)
 **T-REG-03 — PARITY_CFG write mask**
 - Write PARITY_CFG = 0xFFFFFFFF; read back; expect 0x00000003
 
-**T-REG-04 — STATUS sticky bits cleared by write**
+**T-REG-04 — STATUS sticky bits cleared by write-1**
 - Trigger FRAME_ERR (T-ERR-01); verify STATUS[4]=1
-- Write any value to STATUS; read STATUS; verify bits[6:4]=0
+- Write 0xFFFFFFFF to STATUS; read STATUS; verify bits[6:4]=0
 
 **T-REG-05 — STATUS is not writeable for data (write to STATUS only clears flags)**
-- Write 0xDEADBEEF to STATUS; read back STATUS
+- After the T-REG-04 write of 0xFFFFFFFF, read back STATUS
 - Verify only sticky bits[6:4] changed (cleared); bits[3:0] still reflect live state
 
 **T-REG-06 — mem_ready one-cycle pulse**
 - Assert `mem_valid` for a register read
 - Verify `mem_ready` is high exactly one cycle later and returns low the cycle after
+
+**T-REG-07 — Writing 0 to STATUS clears nothing**
+- Trigger FRAME_ERR; write 0x00000000 to STATUS (all byte lanes)
+- Verify STATUS[4] is still 1
+
+**T-REG-08 — Clear requires byte lane 0**
+- With FRAME_ERR set, write 0x70707070 with `mem_wstrb=4'b0010`
+- Verify STATUS[4] is still 1
+
+**T-REG-09 — Selective clear**
+- Set FRAME_ERR and PARITY_ERR
+- Write 0x10; verify STATUS[4]=0 and STATUS[5]=1
+- Write 0x20; verify STATUS[5]=0
+
+**T-REG-10 — Set wins over a same-cycle clear**
+- Drive a frame with stop bit = 0; launch a STATUS write of 0x10 so it acts on the same clock edge as the FRAME_ERR set (white-box: aligned to `dut.set_frame_err`)
+- Verify the write and set coincided, and STATUS[4] = 1 afterwards
 
 ---
 
@@ -334,7 +351,7 @@ Cycle 4340:       uart_rx = 1  (idle)
 **T-ERR-01 — Framing error: stop bit driven low**
 - Drive `uart_rx` with a valid 8-bit frame but stop bit = 0 (line stays low)
 - After frame: STATUS[4] (FRAME_ERR) = 1; STATUS[3] (RX_BUSY) = 0
-- Write to STATUS to clear; verify STATUS[4] = 0
+- Write 0x10 to STATUS to clear; verify STATUS[4] = 0
 
 **T-ERR-02 — Framing error is sticky across multiple clean frames**
 - Trigger framing error; then receive one clean frame
@@ -423,6 +440,6 @@ Cycle 4340:       uart_rx = 1  (idle)
 | RX sampling | Byte captured correctly at ±5% baud rate tolerance |
 | TX FIFO | Exactly 16 entries; 17th silently dropped; order preserved |
 | RX FIFO | Exactly 16 entries; 17th sets RX_OVF; order preserved; empty read returns bit[31]=0 |
-| Error flags | All sticky; cleared only by STATUS write; independent of each other |
+| Error flags | All sticky; cleared only by writing 1 to the matching STATUS bit (W1C); independent of each other; a same-cycle set wins over a clear |
 | IRQ | Level-sensitive; asserts/deasserts with FIFO state; gated by IRQ_EN |
 | Reset | All registers return to spec reset values; FIFOs empty; TX line idles high |
