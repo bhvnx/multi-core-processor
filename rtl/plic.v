@@ -7,9 +7,9 @@
  * Base address: MM_PLIC_BASE (0x1003_0000)
  * mem_addr[7:0] is the register offset; upper bits decoded by addr_decoder.
  *
- * 8 interrupt sources (IDs 0–7); 2 active in Phase 1:
- *   0 = UART RX     1 = UART TX
- *   2–7 = reserved (Phase 2)
+ * Source IDs 1–7; ID 0 is reserved to mean "none". 2 active in Phase 1:
+ *   1 = UART RX     2 = UART TX
+ *   3–7 = reserved (Phase 2)
  *
  * Per-core registers:
  *   ENABLE[C]  — 8-bit mask; bit N enables source N for core C
@@ -17,20 +17,15 @@
  *                write: acknowledge that source ID, clearing PENDING[N]
  *
  * PRIORITY — 4-bit field per source packed into one 32-bit register:
- *   bits[3:0]=src0, bits[7:4]=src1, …, bits[31:28]=src7
+ *   bits[3:0]=unused, bits[7:4]=src1, …, bits[31:28]=src7
  *   Priority 15 = highest; tie-break: lower source ID wins.
  *
  * IRQ output routing (per core N):
  *   IRQ[0]    = irq_timer[N]  — direct bypass, not routed through PLIC
  *   IRQ[1]    = 0             — reserved for PicoRV32 built-in timer
- *   IRQ[2]    = UART RX       — pending[0] & enable[N][0]
- *   IRQ[3]    = UART TX       — pending[1] & enable[N][1]
+ *   IRQ[2]    = UART RX       — pending[1] & enable[N][1]
+ *   IRQ[3]    = UART TX       — pending[2] & enable[N][2]
  *   IRQ[4:31] = 0             — reserved
- *
- * Note: source ID 0 == "UART RX" conflicts with the CLAIM "0 = none"
- * convention inherited from the RISC-V PLIC spec. This is a known
- * limitation of the simplified design. UART RX is still delivered via
- * IRQ[2] directly; the claim path for source 0 is unreliable.
  */
 
 module plic (
@@ -46,8 +41,8 @@ module plic (
     output reg  [31:0] mem_rdata,
 
     // Interrupt source inputs — level-sensitive
-    input  wire        irq_uart_rx,   // source 0
-    input  wire        irq_uart_tx,   // source 1
+    input  wire        irq_uart_rx,   // source 1
+    input  wire        irq_uart_tx,   // source 2
     input  wire [ 3:0] irq_timer,     // timer IRQs; wired directly to IRQ[0], not PLIC sources
 
     // Per-core IRQ vectors to PicoRV32 irq[31:0]
@@ -60,9 +55,10 @@ module plic (
 // =========================================================================
 // Source aggregation — 8-bit vector, level-sensitive
 // =========================================================================
-wire [7:0] src = {6'b0,           // [7:2] reserved (Phase 2)
-                  irq_uart_tx,    // [1]
-                  irq_uart_rx};   // [0]
+wire [7:0] src = {5'b0,           // [7:3] reserved (Phase 2)
+                  irq_uart_tx,    // [2]
+                  irq_uart_rx,    // [1]
+                  1'b0};          // [0] no source: CLAIM value 0 means "none"
 
 // =========================================================================
 // Control registers
@@ -91,9 +87,9 @@ end
 // Priority encoder — highest-priority pending+enabled source for core C
 //
 // Scans sources 0 to 7 keeping track of the best (priority, id) seen.
-// Iterating low-to-high with >= means the highest id wins on a tie
-// (each equal-priority source overwrites the previous best; since we
-// go upward, the highest id is the last to overwrite on ==).
+// Iterating low-to-high and replacing the best only on a strictly greater
+// priority means the lowest id wins on a tie (the first source seen at a
+// given priority is never overwritten by a later equal one).
 // Returns 0 if no source is pending and enabled (0 = none).
 // =========================================================================
 function [2:0] best_src;
@@ -102,13 +98,17 @@ function [2:0] best_src;
     integer i;
     reg [3:0] best_p;
     reg [2:0] best_id;
+    reg       found;
     begin
         best_p  = 4'd0;
         best_id = 3'd0;
+        found   = 1'b0;
         if (masked != 8'b0) begin
-            // Seed with the lowest-numbered active source
             for (i = 0; i < 8; i = i + 1) begin
-                if (masked[i] && (prio[i*4 +: 4] >= best_p)) begin
+                // The first active source always seeds the search, so a
+                // source at priority 0 can still win when it is alone.
+                if (masked[i] && (!found || (prio[i*4 +: 4] > best_p))) begin
+                    found   = 1'b1;
                     best_p  = prio[i*4 +: 4];
                     best_id = i[2:0];
                 end
@@ -228,31 +228,31 @@ end
 //
 // IRQ[0]    = irq_timer[N]  direct bypass — not routed through PLIC
 // IRQ[1]    = 0             reserved (PicoRV32 built-in timer)
-// IRQ[2]    = UART RX       pending[0] & enable[C][0]
-// IRQ[3]    = UART TX       pending[1] & enable[C][1]
+// IRQ[2]    = UART RX       pending[1] & enable[C][1]
+// IRQ[3]    = UART TX       pending[2] & enable[C][2]
 // IRQ[4:31] = 0             reserved
 // =========================================================================
 assign core0_irq = {28'b0,
-                    pending[1] & enable[0][1],   // IRQ[3]: UART TX
-                    pending[0] & enable[0][0],   // IRQ[2]: UART RX
+                    pending[2] & enable[0][2],   // IRQ[3]: UART TX
+                    pending[1] & enable[0][1],   // IRQ[2]: UART RX
                     1'b0,                        // IRQ[1]: reserved
                     irq_timer[0]};               // IRQ[0]: timer core 0
 
 assign core1_irq = {28'b0,
+                    pending[2] & enable[1][2],
                     pending[1] & enable[1][1],
-                    pending[0] & enable[1][0],
                     1'b0,
                     irq_timer[1]};
 
 assign core2_irq = {28'b0,
+                    pending[2] & enable[2][2],
                     pending[1] & enable[2][1],
-                    pending[0] & enable[2][0],
                     1'b0,
                     irq_timer[2]};
 
 assign core3_irq = {28'b0,
+                    pending[2] & enable[3][2],
                     pending[1] & enable[3][1],
-                    pending[0] & enable[3][0],
                     1'b0,
                     irq_timer[3]};
 

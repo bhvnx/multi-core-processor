@@ -287,10 +287,11 @@ irq_timer[3:0]                                               → outputs
 2. Keep `mem_addr` and `mem_wstrb` constant.
 
 **Expected observations:**
-- `mem_ready` pulses for exactly one cycle per transaction.
-- No second `mem_ready` while `mem_valid` remains high.
+- `mem_ready` is never high on two consecutive cycles: the `!mem_ready` guard blocks the cycle straight after an ack.
+- With `mem_valid` held for 8 cycles, `mem_ready` alternates 1,0,1,0… — 4 pulses (the TB checks this count).
+- In real operation PicoRV32 drops `mem_valid` the cycle it sees `mem_ready`, so each transaction gets exactly one pulse (TC-TMR-11).
 
-**Pass criterion:** A single `mem_ready` pulse per transaction regardless of how long `mem_valid` is held.
+**Pass criterion:** No back-to-back `mem_ready`; 4 pulses in 8 held cycles.
 
 ---
 
@@ -347,22 +348,22 @@ irq_timer[3:0]                                               → outputs
 
 ---
 
-### TC-TMR-17 — Reserved address access does not corrupt state
+### TC-TMR-17 — Reserved offsets do not alias onto the core blocks
 
 **Spec ref:** §4 "Offsets 0x40–0xFF reserved."
 
-**Purpose:** A bus access to a reserved offset should complete (no hang) and not corrupt any register.
+**Purpose:** Reserved offsets must not alias onto the four core blocks (the RTL decodes `addr[7:6]`), and must never hang the bus.
 
 **Stimulus:**
-1. Record MTIMECMP[0] and MTIME.
-2. Issue a read to offset 0x40 (reserved).
-3. Issue a write to offset 0x50 with `mem_wstrb=4'hF`.
-4. Re-read MTIMECMP[0] and MTIME.
+1. Program each core's MTIMECMP with a distinct far-future value.
+2. Read every reserved word offset `0x40`–`0xFC`.
+3. Write `0` to every reserved word offset `0x40`–`0xFC` (on an aliasing RTL this zeroes every MTIMECMP).
+4. Re-read all four MTIMECMP values; sample `irq_timer`.
 
 **Expected observations:**
-- `mem_ready` asserts (no bus stall).
-- Read-back of MTIMECMP[0] is unchanged.
-- MTIME continues its normal free-running increment.
-- `irq_timer` reflects the unchanged MTIMECMP values.
+- Every reserved read returns `0` and is acknowledged in 1 cycle.
+- Every reserved write is acknowledged in 1 cycle.
+- All four MTIMECMP values are unchanged.
+- `irq_timer` is still `4'b0000`.
 
-**Pass criterion:** Reserved accesses neither hang the bus nor corrupt register state.
+**Pass criterion:** No aliasing and no hang. This test fails on RTL that ignores `addr[7:6]`.

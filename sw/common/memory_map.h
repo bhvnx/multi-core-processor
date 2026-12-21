@@ -67,9 +67,9 @@
 #define PLIC_PRIORITY       (MM_PLIC_BASE + 0x14u)
 #define PLIC_CLAIM(core)    (MM_PLIC_BASE + 0x18u + (core)*4u)
 
-/* PLIC source IDs */
-#define PLIC_SRC_UART_RX    0u
-#define PLIC_SRC_UART_TX    1u
+/* PLIC source IDs (0 is reserved: CLAIM value 0 means "none") */
+#define PLIC_SRC_UART_RX    1u
+#define PLIC_SRC_UART_TX    2u
 
 /* PicoRV32 irq[] input numbers, as wired by plic.v */
 #define IRQ_TIMER           0u

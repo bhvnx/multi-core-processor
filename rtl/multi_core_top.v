@@ -23,8 +23,9 @@
 `timescale 1 ns / 1 ps
 
 module multi_core_top #(
-    parameter ISRAM_AWIDTH = 14,   // 16 KB per-core instruction SRAM
-    parameter DSRAM_AWIDTH = 16    // 64 KB shared data SRAM
+    parameter ISRAM_AWIDTH = 12,   // 2^12 words = 16 KB per-core instruction SRAM
+    parameter DSRAM_AWIDTH = 14,   // 2^14 words = 64 KB shared data SRAM
+    parameter ISRAM_INIT_FILE = "" // $readmemh image loaded into all four ISRAMs
 ) (
     input  wire       clk,
     input  wire       resetn,
@@ -250,7 +251,7 @@ module multi_core_top #(
     // Private instruction SRAMs — one per core
     // =========================================================================
 
-    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH)) isram0 (
+    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram0 (
         .clk       (clk),
         .mem_valid (isram_valid[0]),
         .mem_ready (isram_ready[0]),
@@ -260,7 +261,7 @@ module multi_core_top #(
         .mem_rdata (isram_rdata  [0])
     );
 
-    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH)) isram1 (
+    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram1 (
         .clk       (clk),
         .mem_valid (isram_valid[1]),
         .mem_ready (isram_ready[1]),
@@ -270,7 +271,7 @@ module multi_core_top #(
         .mem_rdata (isram_rdata  [1])
     );
 
-    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH)) isram2 (
+    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram2 (
         .clk       (clk),
         .mem_valid (isram_valid[2]),
         .mem_ready (isram_ready[2]),
@@ -280,7 +281,7 @@ module multi_core_top #(
         .mem_rdata (isram_rdata  [2])
     );
 
-    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH)) isram3 (
+    sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram3 (
         .clk       (clk),
         .mem_valid (isram_valid[3]),
         .mem_ready (isram_ready[3]),

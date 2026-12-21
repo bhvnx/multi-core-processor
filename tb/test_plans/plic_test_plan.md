@@ -26,7 +26,7 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 | `0x08` | `ENABLE1`  | R/W    | `0x00` | Enable mask for core 1                             |
 | `0x0C` | `ENABLE2`  | R/W    | `0x00` | Enable mask for core 2                             |
 | `0x10` | `ENABLE3`  | R/W    | `0x00` | Enable mask for core 3                             |
-| `0x14` | `PRIORITY` | R/W    | `0x00` | 4 bits per source, packed; bits[3:0]=src0…[31:28]=src7 |
+| `0x14` | `PRIORITY` | R/W    | `0x00` | 4 bits per source, packed; bits[3:0]=unused…[31:28]=src7 |
 | `0x18` | `CLAIM0`   | R/W    | —      | Core 0: read=highest pending enabled ID; write=ack |
 | `0x1C` | `CLAIM1`   | R/W    | —      | Core 1                                             |
 | `0x20` | `CLAIM2`   | R/W    | —      | Core 2                                             |
@@ -71,31 +71,31 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 
 **Spec ref:** §4.2 PENDING register, §4.1 Source aggregation
 
-**Purpose:** Verify that asserting `irq_uart_rx` (source 0) and `irq_uart_tx` (source 1) sets the corresponding bits in PENDING. Sub-case C tests what happens when a source deasserts before the firmware issues an ack.
+**Purpose:** Verify that asserting `irq_uart_rx` (source 1) and `irq_uart_tx` (source 2) sets the corresponding bits in PENDING. Sub-case C tests what happens when a source deasserts before the firmware issues an ack.
 
 **Stimulus — sub-case A (single source):**
 1. After reset, assert `irq_uart_rx=1`, hold `irq_uart_tx=0`.
 2. Read PENDING.
 
 **Expected observations (A):**
-- `mem_rdata[0] == 1` (source 0 pending)
-- `mem_rdata[1] == 0`
-- `mem_rdata[7:2] == 6'h0` (reserved sources never pending)
+- `mem_rdata[1] == 1` (source 1 pending)
+- `mem_rdata[2] == 0`
+- `mem_rdata[7:3]` and `mem_rdata[0]` are `0` (reserved sources never pending)
 
 **Stimulus — sub-case B (both sources):**
 1. Assert `irq_uart_rx=1, irq_uart_tx=1`.
 2. Read PENDING.
 
 **Expected observations (B):**
-- `mem_rdata[1:0] == 2'b11`
+- `mem_rdata[2:1] == 2'b11`
 
 **Stimulus — sub-case C (source de-asserted before claim):**
-1. Assert `irq_uart_rx=1`, read PENDING (observe bit 0 set).
+1. Assert `irq_uart_rx=1`, read PENDING (observe bit 1 set).
 2. De-assert `irq_uart_rx=0`.
 3. Read PENDING again.
 
 **Expected observations (C):**
-- `PENDING[0]` remains `1` after de-assertion — the RTL latches PENDING once a source fires; only an explicit CLAIM ack clears it. A momentary pulse is therefore never missed.
+- `PENDING[1]` remains `1` after de-assertion — the RTL latches PENDING once a source fires; only an explicit CLAIM ack clears it. A momentary pulse is therefore never missed.
 
 > **Spec vs RTL note:** The spec §4.2 "level-sensitive" language describes re-assertion *after* an ack (§4.2 last paragraph), not auto-clear on deassert. The RTL's latching behaviour is correct and more robust.
 
@@ -103,7 +103,7 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 
 ---
 
-### TC-PLIC-03 — Reserved sources (IDs 2–7) never appear in PENDING
+### TC-PLIC-03 — Reserved sources (IDs 0 and 3–7) never appear in PENDING
 
 **Spec ref:** §4.1 "bits [7:2] reserved (Phase 2)", §2 Interrupt Sources
 
@@ -114,10 +114,10 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 2. Assert `irq_uart_rx=1, irq_uart_tx=1`; read PENDING.
 
 **Expected observations:**
-- `PENDING[7:2] == 6'h0` in both reads regardless of active Phase-1 sources.
+- `PENDING[7:3]` and `PENDING[0]` are `0` in both reads regardless of active Phase-1 sources.
 - `mem_rdata[31:8] == 24'h0`.
 
-**Pass criterion:** Upper 6 source bits of PENDING are always zero.
+**Pass criterion:** Reserved source bits of PENDING are always zero.
 
 ---
 
@@ -148,18 +148,16 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 
 **Stimulus:**
 1. After reset, assert `irq_uart_rx=1`.
-2. Write `0x01` (bit 0 = source 0 enabled) to ENABLE0.
+2. Write `0x02` (bit 1 = source 1 enabled) to ENABLE0.
 3. Sample `core0_irq`.
 4. Read `CLAIM0`.
 
 **Expected observations:**
 - `core0_irq[2] == 1` (UART RX IRQ asserted on core 0).
 - `core0_irq[3] == 0` (TX not enabled or not pending).
-- `CLAIM0` returns `32'h1` (source ID 0; note: spec says 0 means no source — verify source ID encoding; first valid ID is 0 per §4.5).
+- `CLAIM0` returns `32'h1` (source ID 1; `0` means "none").
 
-> **Note:** The spec states CLAIM returns the source ID (0–7), and `0` means "none". Source 0 is `irq_uart_rx`. Verify that the implementation uses the source ID directly (reading CLAIM returns `0x0` for source 0 and the firmware must distinguish "none" from "source 0" via the IRQ line being asserted). Re-read §4.5 to confirm disambiguation approach.
-
-**Pass criterion:** Enabling source 0 on core 0 causes `core0_irq[2]` to assert; CLAIM0 reflects the pending source.
+**Pass criterion:** Enabling source 1 on core 0 causes `core0_irq[2]` to assert; CLAIM0 reflects the pending source.
 
 ---
 
@@ -171,14 +169,14 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 
 **Stimulus:**
 1. After reset, assert `irq_uart_rx=1, irq_uart_tx=1`.
-2. Write `0x01` (source 0 only) to ENABLE0; leave ENABLE1–ENABLE3 at `0x00`.
-3. Write `0x02` (source 1 only) to ENABLE1; leave ENABLE2–ENABLE3 at `0x00`.
+2. Write `0x02` (source 1 only) to ENABLE0; leave ENABLE1–ENABLE3 at `0x00`.
+3. Write `0x04` (source 2 only) to ENABLE1; leave ENABLE2–ENABLE3 at `0x00`.
 4. Sample all four `coreN_irq` vectors.
 5. Read all four CLAIM registers.
 
 **Expected observations:**
-- `core0_irq[2] == 1`, `core0_irq[3] == 0` (core 0 sees only source 0).
-- `core1_irq[2] == 0`, `core1_irq[3] == 1` (core 1 sees only source 1).
+- `core0_irq[2] == 1`, `core0_irq[3] == 0` (core 0 sees only source 1).
+- `core1_irq[2] == 0`, `core1_irq[3] == 1` (core 1 sees only source 2).
 - `core2_irq[2] == 0`, `core2_irq[3] == 0` (core 2 sees nothing).
 - `core3_irq[2] == 0`, `core3_irq[3] == 0` (core 3 sees nothing).
 
@@ -201,8 +199,8 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 - Read-back returns `32'hFEDCBA98` (all 32 bits stored).
 
 **Stimulus — field isolation:**
-1. Write `32'h00000005` (source 0 priority = 5, all others = 0).
-2. Read PRIORITY → verify bits[3:0] == `4'h5`, bits[31:4] == `28'h0`.
+1. Write `32'h00000050` (source 1 priority = 5, all others = 0).
+2. Read PRIORITY → verify bits[7:4] == `4'h5`, all other bits 0.
 
 **Pass criterion:** PRIORITY is a fully writable 32-bit register; bit fields correspond to their source IDs per the packing formula in §4.4.
 
@@ -215,20 +213,20 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** With two enabled pending sources at different priorities, CLAIM must return the higher-priority source ID.
 
 **Stimulus:**
-1. After reset, enable both sources on core 0: write `0x03` to ENABLE0.
-2. Set source 0 priority = 3, source 1 priority = 7: write `32'h00000073` to PRIORITY (bits[3:0]=3, bits[7:4]=7).
+1. After reset, enable both sources on core 0: write `0x06` to ENABLE0.
+2. Set source 1 priority = 3, source 2 priority = 7: write `32'h00000730` to PRIORITY (bits[7:4]=3, bits[11:8]=7).
 3. Assert `irq_uart_rx=1, irq_uart_tx=1`.
 4. Read CLAIM0.
 
 **Expected observations:**
-- CLAIM0 returns `1` (source 1; priority 7 > priority 3).
+- CLAIM0 returns `2` (source 2; priority 7 > priority 3).
 
 **Stimulus — reverse priorities:**
-1. Write source 0 priority = 7, source 1 priority = 3: `32'h00000037`.
+1. Write source 1 priority = 7, source 2 priority = 3: `32'h00000370`.
 2. Read CLAIM0.
 
 **Expected observations:**
-- CLAIM0 returns `0` (source 0 now has the higher priority).
+- CLAIM0 returns `1` (source 1 now has the higher priority).
 
 **Pass criterion:** CLAIM reflects the highest-priority pending enabled source, not the first or most-recent.
 
@@ -241,16 +239,14 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Verify tie-breaking when two sources have identical priority, and confirm that IRQ output lines fire independently of the tie-break result.
 
 **Stimulus:**
-1. Enable both sources on core 0 (write `0x03` to ENABLE0).
-2. Set both sources to the same priority, e.g., priority = 5: write `32'h00000055` to PRIORITY.
+1. Enable both sources on core 0 (write `0x06` to ENABLE0).
+2. Set both sources to the same priority, e.g., priority = 5: write `32'h00000550` to PRIORITY.
 3. Assert `irq_uart_rx=1, irq_uart_tx=1`.
 4. Sample `core0_irq`; read CLAIM0.
 
 **Expected observations:**
 - `core0_irq[2] == 1` and `core0_irq[3] == 1` — IRQ output lines are driven by `pending[N] & enable[N]` independently of priority; **both bits assert when both sources are pending+enabled**.
-- CLAIM0 returns `1` (source 1 wins the tie in the RTL).
-
-> **Spec vs RTL note:** The spec says the lower source ID wins ties; the RTL resolves equal-priority ties in favour of the **higher** source ID. CLAIM still returns a single deterministic winner — only the direction differs.
+- CLAIM0 returns `1` (source 1 wins the tie: lower source ID).
 
 **Pass criterion:** Both IRQ output bits assert; CLAIM returns a single deterministic tie-break winner.
 
@@ -263,7 +259,7 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Confirm that CLAIM returns `0` as the "no source" sentinel when nothing is pending or everything is masked.
 
 **Stimulus — sub-case A (no source asserted):**
-1. Enable source 0 on core 0 (write `0x01` to ENABLE0); leave `irq_uart_rx=0`.
+1. Enable source 1 on core 0 (write `0x02` to ENABLE0); leave `irq_uart_rx=0`.
 2. Read CLAIM0.
 
 **Expected observations (A):** CLAIM0 returns `0`.
@@ -285,14 +281,14 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Verify that writing a source ID to CLAIM clears the corresponding bit in PENDING.
 
 **Stimulus:**
-1. Enable source 0 on core 0 (write `0x01` to ENABLE0).
-2. Assert `irq_uart_rx=1`; verify PENDING[0]=1.
+1. Enable source 1 on core 0 (write `0x02` to ENABLE0).
+2. Assert `irq_uart_rx=1`; verify PENDING[1]=1.
 3. De-assert `irq_uart_rx=0` (peripheral serviced before ack, to prevent re-assertion).
-4. Write `32'h0` (source ID 0) to CLAIM0.
+4. Write `32'h1` (source ID 1) to CLAIM0.
 5. Read PENDING.
 
 **Expected observations:**
-- After write-ack, `PENDING[0] == 0`.
+- After write-ack, `PENDING[1] == 0`.
 - `CLAIM0` now returns `0` (no pending enabled source).
 - `core0_irq[2] == 0`.
 
@@ -307,13 +303,13 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Confirm that if firmware acknowledges a source but the peripheral has not been serviced (still driving the IRQ line high), PENDING re-asserts.
 
 **Stimulus:**
-1. Enable source 0 on core 0 (write `0x01` to ENABLE0).
+1. Enable source 1 on core 0 (write `0x02` to ENABLE0).
 2. Assert `irq_uart_rx=1`.
 3. Write source ID `0` to CLAIM0 (ack) **without** de-asserting `irq_uart_rx`.
 4. Read PENDING immediately after the ack.
 
 **Expected observations:**
-- `PENDING[0] == 1` (re-asserted because `irq_uart_rx` is still high).
+- `PENDING[1] == 1` (re-asserted because `irq_uart_rx` is still high).
 - `core0_irq[2] == 1` (IRQ re-fires).
 
 **Pass criterion:** PENDING re-asserts combinationally when the source input remains high after an ack.
@@ -327,19 +323,19 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Verify that PLIC drives the correct bits of `coreN_irq` for each active source.
 
 **Stimulus:**
-1. Enable source 0 only on core 0 (write `0x01` to ENABLE0).
+1. Enable source 1 only on core 0 (write `0x02` to ENABLE0).
 2. Assert `irq_uart_rx=1`, hold `irq_uart_tx=0`.
 3. Sample `core0_irq`.
 
-**Expected observations — sub-case A (source 0 only):**
+**Expected observations — sub-case A (source 1 only):**
 - `core0_irq[2] == 1` (UART RX → IRQ[2])
 - `core0_irq[3] == 0`
 - `core0_irq[1] == 0` (reserved)
 - `core0_irq[31:4] == 28'h0` (reserved)
 - `core0_irq[0]` is determined by `irq_timer[0]` input (tested separately in TC-PLIC-14).
 
-**Stimulus — sub-case B (source 1 only):**
-1. Enable source 1 only on core 1 (write `0x02` to ENABLE1).
+**Stimulus — sub-case B (source 2 only):**
+1. Enable source 2 only on core 1 (write `0x04` to ENABLE1).
 2. Assert `irq_uart_tx=1`, hold `irq_uart_rx=0`.
 3. Sample `core1_irq`.
 
@@ -347,7 +343,7 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 - `core1_irq[3] == 1` (UART TX → IRQ[3])
 - `core1_irq[2] == 0`
 
-**Pass criterion:** Source 0 → IRQ[2]; source 1 → IRQ[3]; no other output bits asserted by PLIC.
+**Pass criterion:** Source 1 → IRQ[2]; source 2 → IRQ[3]; no other output bits asserted by PLIC.
 
 ---
 
@@ -383,7 +379,7 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Confirm that bits 1 and 4–31 of every `coreN_irq` are never asserted by the PLIC.
 
 **Stimulus:**
-1. Enable both sources on all cores (write `0x03` to ENABLE0–ENABLE3).
+1. Enable both sources on all cores (write `0x06` to ENABLE0–ENABLE3).
 2. Assert `irq_uart_rx=1, irq_uart_tx=1`; assert all timer bits.
 3. Sample all four `coreN_irq` vectors.
 
@@ -403,15 +399,15 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Confirm that each core's CLAIM register independently tracks its own highest-priority enabled source; claiming on one core does not clear PENDING for another core.
 
 **Stimulus:**
-1. Enable source 0 on all four cores (write `0x01` to ENABLE0–ENABLE3).
+1. Enable source 1 on all four cores (write `0x02` to ENABLE0–ENABLE3).
 2. Assert `irq_uart_rx=1`.
 3. Read CLAIM0, CLAIM1, CLAIM2, CLAIM3.
-4. Write ack (source ID 0) to CLAIM0 only.
+4. Write ack (source ID 1) to CLAIM0 only.
 5. De-assert `irq_uart_rx=0` before the ack so PENDING does not re-assert.
 6. Read CLAIM1 again.
 
 **Expected observations:**
-- Step 3: all four CLAIMs return the same source ID (source 0 pending, all cores enabled).
+- Step 3: all four CLAIMs return the same source ID (source 1 pending, all cores enabled).
 - Step 6: CLAIM1 still returns a hit (CLAIM0's ack did not clear the state for core 1).
 
 **Pass criterion:** Each core's claim-and-ack cycle is independent; one core's ack does not affect other cores.
@@ -425,7 +421,7 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Walk through the complete 6-step firmware flow defined in the spec and verify the hardware supports each step correctly.
 
 **Stimulus:**
-1. Enable source 1 (UART TX) on core 2 (write `0x02` to ENABLE2).
+1. Enable source 2 (UART TX) on core 2 (write `0x04` to ENABLE2).
 2. Assert `irq_uart_tx=1`.
 3. Verify `core2_irq[3] == 1` (step 1: PicoRV32 fires IRQ).
 4. Read CLAIM2 → record source ID (step 2).
@@ -434,8 +430,8 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 7. Read PENDING; sample `core2_irq`.
 
 **Expected observations:**
-- Step 4: CLAIM2 returns source ID 1.
-- Step 7: `PENDING[1] == 0`; `core2_irq[3] == 0` (IRQ cleared).
+- Step 4: CLAIM2 returns source ID 2.
+- Step 7: `PENDING[2] == 0`; `core2_irq[3] == 0` (IRQ cleared).
 
 **Pass criterion:** All steps of §7 execute correctly in hardware; IRQ is fully cleared after service + ack.
 
@@ -487,8 +483,8 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Confirm that driving bus signals with `mem_valid=0` causes no register side-effects and no `mem_ready` pulse.
 
 **Stimulus:**
-1. Enable source 0 on core 0; assert `irq_uart_rx=1`; acquire CLAIM0.
-2. Drive `mem_valid=0` with `mem_wstrb=4'hF, mem_addr=0x18, mem_wdata=32'h0` for 5 cycles (looks like a CLAIM ack, but `mem_valid=0`).
+1. Enable source 1 on core 0; assert `irq_uart_rx=1`; acquire CLAIM0.
+2. Drive `mem_valid=0` with `mem_wstrb=4'hF, mem_addr=0x18, mem_wdata=32'h1` for 5 cycles (looks like a CLAIM ack, but `mem_valid=0`).
 3. Assert `mem_valid=1` to perform a legitimate read of CLAIM0.
 
 **Expected observations:**
@@ -550,20 +546,20 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Confirm the priority scale direction: a source with priority 0 loses to any source with priority > 0.
 
 **Stimulus:**
-1. Enable both sources on core 0 (write `0x03` to ENABLE0).
-2. Set source 0 priority = 0, source 1 priority = 1: write `32'h00000010` to PRIORITY (bits[3:0]=0, bits[7:4]=1).
+1. Enable both sources on core 0 (write `0x06` to ENABLE0).
+2. Set source 1 priority = 0, source 2 priority = 1: write `32'h00000100` to PRIORITY (bits[7:4]=0, bits[11:8]=1).
 3. Assert `irq_uart_rx=1, irq_uart_tx=1`.
 4. Read CLAIM0.
 
 **Expected observations:**
-- CLAIM0 returns `1` (source 1; priority 1 beats priority 0).
+- CLAIM0 returns `2` (source 2; priority 1 beats priority 0).
 
 **Stimulus — maximum priority:**
-1. Set source 0 priority = 15 (`0xF`), source 1 priority = 1: write `32'h0000001F`.
+1. Set source 1 priority = 15 (`0xF`), source 2 priority = 1: write `32'h000001F0`.
 2. Read CLAIM0.
 
 **Expected observations:**
-- CLAIM0 returns `0` (source 0 at priority 15 wins).
+- CLAIM0 returns `1` (source 1 at priority 15 wins).
 
 **Pass criterion:** Priority 0 is effectively "lowest"; priority 15 wins against all others.
 
@@ -576,13 +572,13 @@ core2_irq[31:0], core3_irq[31:0]                            → outputs
 **Purpose:** Verify that a CLAIM read is non-destructive: PENDING stays set until an explicit write-ack is issued.
 
 **Stimulus:**
-1. Enable source 0 on core 0; assert `irq_uart_rx=1`.
+1. Enable source 1 on core 0; assert `irq_uart_rx=1`.
 2. Read CLAIM0 three times consecutively; do not write any ack.
 3. Read PENDING after the three reads.
 
 **Expected observations:**
-- All three CLAIM0 reads return the same source ID (source 0).
-- PENDING[0] remains `1` throughout.
+- All three CLAIM0 reads return the same source ID (source 1).
+- PENDING[1] remains `1` throughout.
 - `core0_irq[2]` remains asserted throughout.
 
 **Pass criterion:** CLAIM read is idempotent; PENDING is not cleared by any number of reads.

@@ -13,7 +13,9 @@
  * Trap LEDs: trap[0..3] → LD0..LD3 (M14, M15, G14, D18)
  */
 
-module top_zybo (
+module top_zybo #(
+    parameter ISRAM_INIT_FILE = ""   // set from fpga/create_project.tcl
+) (
     input  wire       sysclk,   // 125 MHz — K17
     input  wire       btn0,     // active-high reset — K18
     output wire       uart_tx,  // PMOD JE1 — V12
@@ -61,7 +63,9 @@ wire resetn = rst_sr[3];
 // ---------------------------------------------------------------------------
 // Design under test
 // ---------------------------------------------------------------------------
-multi_core_top dut (
+multi_core_top #(
+    .ISRAM_INIT_FILE (ISRAM_INIT_FILE)
+) dut (
     .clk     (clk50),
     .resetn  (resetn),
     .uart_tx (uart_tx),

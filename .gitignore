@@ -30,6 +30,12 @@ obj_dir_*/
 *.rpt
 *.log
 
+# Vivado
+vivado_project/
+*.jou
+*.str
+.Xil/
+
 # Editor / OS
 .vscode/
 *.swp

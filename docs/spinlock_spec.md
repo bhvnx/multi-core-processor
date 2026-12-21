@@ -17,7 +17,7 @@ Each lock is a single-bit state machine. A bus **read** atomically tests and set
 - Release by writing `0`; write of `1` is a no-op (safe spurious write)
 - 1-cycle bus response; matches the UART/timer bus interface
 - All locks reset to free (`0`) on de-assertion of `resetn`
-- Offsets `0x20`–`0xFF` reserved for up to 56 additional locks (Phase 2)
+- Offsets `0x20`–`0xFF` reserved for up to 56 additional locks (Phase 2); they read `1` (busy) with no side effect and ignore writes — they do **not** alias onto `LOCK[0]`–`LOCK[7]`
 
 **What spinlocks do NOT do:** the hardware enforces nothing about which memory addresses are accessed while a lock is held. Mutual exclusion is a firmware-level software contract — both cores must voluntarily acquire the same lock before touching the same shared resource.
 
@@ -67,7 +67,15 @@ reg [7:0] locks;   // locks[n]: 0 = free, 1 = held
 
 ### 3.2 Lock index
 
-`mem_addr[4:2]` selects the lock (0–7). `mem_addr[1:0]` is ignored (word-aligned). `mem_addr[7:5]` is `3'b000` for the 8 Phase-1 locks; offsets `0x20`–`0xFF` are reserved.
+`mem_addr[4:2]` selects the lock (0–7). `mem_addr[1:0]` is ignored (word-aligned). `mem_addr[7:5]` must be `3'b000` to reach a lock; the RTL decodes it.
+
+Offsets `0x20`–`0xFF` (`mem_addr[7:5]` ≠ 0) are reserved and are fully decoded so they cannot alias onto a real lock:
+
+- **Read** returns `1` ("busy") and changes nothing. Returning busy rather than free means firmware that uses a lock index that does not exist spins visibly instead of believing it holds a lock that protects nothing.
+- **Write** is ignored (writing `0` does not release any lock).
+- Both are acknowledged in 1 cycle, so no access can hang the bus.
+
+Without this decode, `0x20` would be `LOCK[0]` again, `0x24` `LOCK[1]`, and so on: a stray read would silently take a real lock and a stray write of `0` would release another core's lock.
 
 ### 3.3 Read — atomic test-and-set
 
@@ -110,7 +118,7 @@ Base address: `0x1002_0000`. Each lock occupies one 32-bit word.
 | `0x14` | `LOCK5` | R/W | `0` | Lock 5 |
 | `0x18` | `LOCK6` | R/W | `0` | Lock 6 |
 | `0x1C` | `LOCK7` | R/W | `0` | Lock 7 |
-| `0x20`–`0xFF` | — | — | — | Reserved for up to 56 additional locks (Phase 2) |
+| `0x20`–`0xFF` | — | R/W | — | Reserved for up to 56 additional locks (Phase 2). Read returns `1` (busy), no side effect; write ignored. Does not alias onto `LOCK0`–`LOCK7`. |
 
 Only `mem_rdata[0]` is meaningful on a read; bits `[31:1]` are always `0`.
 

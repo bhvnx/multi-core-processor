@@ -21,8 +21,8 @@
  * IRQ outputs (level-sensitive, one per core):
  *   irq_timer[N] asserts when mtime >= mtimecmp[N].
  *   Firmware clears the interrupt by writing a future value into MTIMECMP.
- *   These connect to PLIC sources PLIC_SRC_TIMER0–TIMER3 (IDs 2–5).
- *   They also drive each core's IRQ[0] line directly (§6).
+ *   irq_timer[N] drives core N's IRQ[0] line directly (§6). Timer IRQs are
+ *   not PLIC sources and do not appear in PENDING, ENABLE or CLAIM.
  *
  * Notes:
  *   MTIMECMP reset value is 64'hFFFF_FFFF_FFFF_FFFF to prevent a spurious
@@ -33,6 +33,10 @@
  *
  *   addr[5:4] selects the core block (0–3); addr[3:2] selects the register
  *   within that block.  addr[1:0] is ignored (all registers are 32-bit aligned).
+ *
+ *   Offsets 0x40–0xFF are reserved: reads return 0 and writes are ignored.
+ *   They do not alias onto the four core blocks, so a stray write there
+ *   cannot move any core's MTIMECMP deadline.
  */
 
 module sys_timer (
@@ -48,7 +52,7 @@ module sys_timer (
     output reg  [31:0] mem_rdata,
 
     // Per-core timer IRQ — level-sensitive, one per core
-    // Connects to PLIC sources 2–5 and to each core's IRQ[0]
+    // Drives each core's IRQ[0] directly; not a PLIC source
     output wire [ 3:0] irq_timer
 );
 
@@ -69,12 +73,15 @@ end
 // =========================================================================
 reg [63:0] mtimecmp [0:3];
 
+// 0x00–0x3C map to the four core blocks; 0x40–0xFF are reserved
+wire tmr_in_range = (mem_addr[7:6] == 2'b00);
+
 integer i;
 always @(posedge clk) begin
     if (!resetn) begin
         for (i = 0; i < 4; i = i + 1)
             mtimecmp[i] <= 64'hFFFF_FFFF_FFFF_FFFF;
-    end else if (mem_valid && !mem_ready && (mem_wstrb != 4'b0)) begin
+    end else if (mem_valid && !mem_ready && (mem_wstrb != 4'b0) && tmr_in_range) begin
         // addr[5:4] = core index, addr[3:2] = register select
         case (mem_addr[3:2])
             2'b10: mtimecmp[mem_addr[5:4]][31: 0] <= mem_wdata;  // MTIMECMP_LO
@@ -97,7 +104,9 @@ always @(posedge clk) begin
         if (mem_valid && !mem_ready) begin
             mem_ready <= 1'b1;
 
-            case (mem_addr[3:2])
+            if (!tmr_in_range)
+                mem_rdata <= 32'd0;                                         // reserved
+            else case (mem_addr[3:2])
                 2'b00: mem_rdata <= mtime[31: 0];                           // MTIME_LO
                 2'b01: mem_rdata <= mtime[63:32];                           // MTIME_HI
                 2'b10: mem_rdata <= mtimecmp[mem_addr[5:4]][31: 0];        // MTIMECMP_LO

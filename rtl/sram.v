@@ -2,8 +2,8 @@
  * sram.v — Synchronous single-port SRAM with PicoRV32 valid/ready interface
  *
  * Parameterised for both use cases in this design:
- *   - Per-core private instruction SRAM  (SRAM_AWIDTH = 14 → 16 KB)
- *   - Shared data SRAM                   (SRAM_AWIDTH = 16 → 64 KB)
+ *   - Per-core private instruction SRAM  (SRAM_AWIDTH = 12 → 4K words = 16 KB)
+ *   - Shared data SRAM                   (SRAM_AWIDTH = 14 → 16K words = 64 KB)
  *
  * Interface:
  *   mem_valid / mem_ready  — standard PicoRV32 handshake
@@ -19,7 +19,8 @@
 `timescale 1 ns / 1 ps
 
 module sram #(
-    parameter SRAM_AWIDTH = 14   // word address bits; depth = 2^SRAM_AWIDTH words
+    parameter SRAM_AWIDTH = 12,  // word address bits; depth = 2^SRAM_AWIDTH words
+    parameter INIT_FILE   = ""   // optional $readmemh image, one 32-bit word per line
 ) (
     input  wire        clk,
 
@@ -32,8 +33,15 @@ module sram #(
 );
     localparam DEPTH = 1 << SRAM_AWIDTH;
 
-    // Storage array — 32-bit words
-    reg [31:0] mem [0:DEPTH-1];
+    // Storage array — force Vivado to use block RAM (RAMB36E1)
+    (* ram_style = "block" *) reg [31:0] mem [0:DEPTH-1];
+
+    // Power-up contents. In synthesis this becomes the BRAM INIT value, so it
+    // is applied when the FPGA is configured, not on resetn.
+    initial begin
+        if (INIT_FILE != "")
+            $readmemh(INIT_FILE, mem);
+    end
 
     // Word index: drop the two byte-select LSBs, take SRAM_AWIDTH bits
     wire [SRAM_AWIDTH-1:0] word_addr = mem_addr[SRAM_AWIDTH+1:2];

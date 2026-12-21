@@ -235,6 +235,7 @@ reg        cap_par;
 reg        cap_stop;
 integer    t0, t1, dt;  // for cycle measurement
 integer    k;
+reg        w1c_hit;     // T-REG-10: clear write landed on the same edge as a FRAME_ERR set
 
 // =========================================================================
 // Main test sequence
@@ -288,9 +289,9 @@ initial begin
     // Send 0x55 (D0=1 so uart_tx goes high after start bit — easy edge to catch)
     bus_write(TX_DATA_OFF, 32'h55, 4'b0001);
     @(negedge uart_tx);                   // start bit begins
-    t0 = $time / CLK_PERIOD;
+    t0 = $stime / CLK_PERIOD;
     @(posedge uart_tx);                   // D0=1 → rising edge
-    t1 = $time / CLK_PERIOD;
+    t1 = $stime / CLK_PERIOD;
     dt = t1 - t0;
     check("T-BDG-01 TX baud period = 434 cycles ±1",
           (dt >= BAUD_DIV-1) && (dt <= BAUD_DIV+1));
@@ -303,9 +304,9 @@ initial begin
     bus_write(BAUD_DIV_OFF, 32'd868, 4'b0011);
     bus_write(TX_DATA_OFF,  32'h55,  4'b0001);
     @(negedge uart_tx);
-    t0 = $time / CLK_PERIOD;
+    t0 = $stime / CLK_PERIOD;
     @(posedge uart_tx);
-    t1 = $time / CLK_PERIOD;
+    t1 = $stime / CLK_PERIOD;
     dt = t1 - t0;
     check("T-BDG-03 TX period = 868 cycles after BAUD_DIV=868",
           (dt >= 867) && (dt <= 869));
@@ -554,7 +555,7 @@ initial begin
         bus_read(RX_DATA_OFF, rd);
     bus_read(STATUS_OFF, rd);
     check("T-RXF-04 RX_OVF sticky after drain",        (rd & RX_OVF) === RX_OVF);
-    bus_write(STATUS_OFF, 32'h0, 4'b0001);             // write to STATUS to clear
+    bus_write(STATUS_OFF, RX_OVF, 4'b0001);            // write 1 to STATUS[6] to clear
     bus_read(STATUS_OFF, rd);
     check("T-RXF-04 RX_OVF cleared after STATUS write", (rd & RX_OVF) === 32'h0);
 
@@ -601,7 +602,7 @@ initial begin
     check("T-REG-03 PARITY_CFG only bits[1:0] stored", rd === 32'h00000003);
     bus_write(PARITY_CFG_OFF, 32'h0, 4'b1111);
 
-    // T-REG-04/05: STATUS sticky bits cleared by write, live bits unaffected
+    // T-REG-04/05: STATUS sticky bits cleared by write-1, live bits unaffected
     // Trigger FRAME_ERR first (via T-ERR-01 scenario)
     uart_rx = 0; repeat (BAUD_DIV) @(posedge clk);
     repeat (8) begin uart_rx = 0; repeat (BAUD_DIV) @(posedge clk); end
@@ -609,10 +610,73 @@ initial begin
     uart_rx = 1; repeat (200) @(posedge clk);
     bus_read(STATUS_OFF, rd);
     check("T-REG-04 FRAME_ERR set before clear",   (rd & FRAME_ERR) === FRAME_ERR);
-    bus_write(STATUS_OFF, 32'hDEADBEEF, 4'b1111);  // any write clears sticky bits
+    bus_write(STATUS_OFF, 32'hFFFFFFFF, 4'b1111);  // write 1s: clears all sticky bits
     bus_read(STATUS_OFF, rd);
     check("T-REG-04 FRAME_ERR cleared after STATUS write", (rd & FRAME_ERR) === 32'h0);
     check("T-REG-05 TX_READY unaffected by STATUS write",  (rd & TX_READY) === TX_READY);
+
+    // T-REG-07: STATUS is write-1-to-clear — writing 0 leaves sticky bits set
+    // Generate FRAME_ERR again (start + 8 zero bits + stop=0), then let any
+    // trailing frame the receiver starts on the low line finish.
+    uart_rx = 0; repeat (10 * BAUD_DIV) @(posedge clk);
+    uart_rx = 1; repeat (FRAME_8P1 + 200) @(posedge clk);
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-07 FRAME_ERR set before write-0",          (rd & FRAME_ERR) === FRAME_ERR);
+    bus_write(STATUS_OFF, 32'h0, 4'b1111);
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-07 FRAME_ERR still set after writing 0",   (rd & FRAME_ERR) === FRAME_ERR);
+
+    // T-REG-08: clear needs byte lane 0 — 1s in bits[6:4] with wstrb[0]=0 do nothing
+    // (PicoRV32 replicates sb data on all lanes, so a byte store to 0x09 carries 0x70 here)
+    bus_write(STATUS_OFF, 32'h70707070, 4'b0010);
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-08 FRAME_ERR still set when wstrb[0]=0",   (rd & FRAME_ERR) === FRAME_ERR);
+
+    // T-REG-09: selective clear — clearing one flag leaves the others set
+    bus_write(PARITY_CFG_OFF, 32'h2, 4'b0001);      // even parity
+    drive_rx_frame(8'hA5, 1, 1'b1);                 // wrong parity bit → PARITY_ERR
+    repeat (FRAME_8P1 + 200) @(posedge clk);
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-09 FRAME_ERR and PARITY_ERR both set",
+          (rd & (FRAME_ERR | PARITY_ERR)) === (FRAME_ERR | PARITY_ERR));
+    bus_write(STATUS_OFF, FRAME_ERR, 4'b0001);      // clear FRAME_ERR only
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-09 FRAME_ERR cleared by writing bit 4",    (rd & FRAME_ERR)  === 32'h0);
+    check("T-REG-09 PARITY_ERR kept when bit 5 written 0",  (rd & PARITY_ERR) === PARITY_ERR);
+    bus_write(STATUS_OFF, PARITY_ERR, 4'b0001);     // now clear PARITY_ERR
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-09 PARITY_ERR cleared by writing bit 5",   (rd & PARITY_ERR) === 32'h0);
+    bus_write(PARITY_CFG_OFF, 32'h0, 4'b0001);      // back to 8N1
+
+    // T-REG-10: a FRAME_ERR set on the same clock edge as a FRAME_ERR clear wins
+    // White-box timing: the clear write is launched on the negedge just before
+    // the edge on which dut.set_frame_err is high, so both act on that edge.
+    w1c_hit = 1'b0;
+    fork
+        begin   // stimulus: start + 8 zero bits + stop=0
+            uart_rx = 0; repeat (10 * BAUD_DIV) @(posedge clk);
+            uart_rx = 1;
+        end
+        begin   // clear write aligned to the set pulse
+            @(negedge clk);
+            while (dut.set_frame_err !== 1'b1) @(negedge clk);
+            mem_valid = 1;
+            mem_addr  = STATUS_OFF;
+            mem_wdata = FRAME_ERR;
+            mem_wstrb = 4'b0001;
+            #1 w1c_hit = dut.set_frame_err && dut.clr_frame_err;
+            @(posedge clk);
+            wait (mem_ready === 1'b1);
+            @(negedge clk);
+            mem_valid = 0;
+            mem_wstrb = 4'b0;
+        end
+    join
+    repeat (FRAME_8P1 + 200) @(posedge clk);
+    check("T-REG-10 clear and set landed on the same edge", w1c_hit === 1'b1);
+    bus_read(STATUS_OFF, rd);
+    check("T-REG-10 FRAME_ERR set wins over same-cycle clear", (rd & FRAME_ERR) === FRAME_ERR);
+    bus_write(STATUS_OFF, 32'h70, 4'b0001);
 
     // =================================================================
     // T-PAR: Parity
@@ -653,7 +717,7 @@ initial begin
     repeat (FRAME_8P1 + 200) @(posedge clk);
     bus_read(STATUS_OFF, rd);
     check("T-PAR-04 PARITY_ERR set for wrong parity bit",   (rd & PARITY_ERR) === PARITY_ERR);
-    bus_write(STATUS_OFF, 32'h0, 4'b0001);         // clear
+    bus_write(STATUS_OFF, PARITY_ERR, 4'b0001);    // clear
     bus_write(PARITY_CFG_OFF, 32'h0, 4'b0001);    // back to no parity
     bus_read(RX_DATA_OFF, rd);                     // drain
 
@@ -686,7 +750,7 @@ initial begin
     repeat (FRAME_8N1 + 200) @(posedge clk);
     bus_read(STATUS_OFF, rd);
     check("T-ERR-02 FRAME_ERR sticky after clean frame",    (rd & FRAME_ERR) === FRAME_ERR);
-    bus_write(STATUS_OFF, 32'h0, 4'b0001);
+    bus_write(STATUS_OFF, FRAME_ERR, 4'b0001);
     bus_read(STATUS_OFF, rd);
     check("T-ERR-02 FRAME_ERR cleared after STATUS write", (rd & FRAME_ERR) === 32'h0);
     bus_read(RX_DATA_OFF, rd);  // drain framing-error byte
@@ -700,7 +764,7 @@ initial begin
     check("T-ERR-03 RX_AVAIL set even on framing error", (rd & RX_AVAIL) === RX_AVAIL);
     bus_read(RX_DATA_OFF, rd);
     check("T-ERR-03 valid bit set for error byte",        rd[31] === 1'b1);
-    bus_write(STATUS_OFF, 32'h0, 4'b0001);
+    bus_write(STATUS_OFF, 32'h70, 4'b0001);
 
     // =================================================================
     // T-COR: Corner Cases

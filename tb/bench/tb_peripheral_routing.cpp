@@ -66,7 +66,7 @@
 #include <cstdio>
 #include <string>
 #include "Vmulti_core_top.h"
-// Vmulti_core_top___024root.h is Verilator 5.x only; not needed with 4.x --public-flat-rw
+#include "Vmulti_core_top___024root.h"
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
@@ -122,10 +122,10 @@ static inline int dw(uint32_t byte_addr) {
 // DSRAM backdoor read/write
 // ---------------------------------------------------------------------------
 static uint32_t dsram_rd(uint32_t byte_addr) {
-    return dut->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)];
+    return dut->rootp->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)];
 }
 static void dsram_wr(uint32_t byte_addr, uint32_t val) {
-    dut->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)] = val;
+    dut->rootp->multi_core_top__DOT__dsram__DOT__mem[dw(byte_addr)] = val;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,10 +137,10 @@ static void load_isram(int core, const uint32_t *prog, int n) {
         for (int i = 0; i < n; i++)           m[i] = prog[i];
     };
     switch (core) {
-        case 0: fill(dut->multi_core_top__DOT__isram0__DOT__mem); break;
-        case 1: fill(dut->multi_core_top__DOT__isram1__DOT__mem); break;
-        case 2: fill(dut->multi_core_top__DOT__isram2__DOT__mem); break;
-        case 3: fill(dut->multi_core_top__DOT__isram3__DOT__mem); break;
+        case 0: fill(dut->rootp->multi_core_top__DOT__isram0__DOT__mem); break;
+        case 1: fill(dut->rootp->multi_core_top__DOT__isram1__DOT__mem); break;
+        case 2: fill(dut->rootp->multi_core_top__DOT__isram2__DOT__mem); break;
+        case 3: fill(dut->rootp->multi_core_top__DOT__isram3__DOT__mem); break;
     }
 }
 
@@ -213,7 +213,7 @@ static void tc7_0() {
     for (int i = 0; i < TIMEOUT; i++) {
         tick();
         if (dut->trap)                                                 trap_seen = true;
-        if (dut->multi_core_top__DOT__dsram__DOT__mem_ready)   dsram_txn_cnt++;
+        if (dut->rootp->multi_core_top__DOT__dsram__DOT__mem_ready)   dsram_txn_cnt++;
         if (dsram_rd(DONE_C0) == 0x70)                                { done_ok = true; break; }
     }
 
@@ -862,7 +862,7 @@ static void tc9_1() {
     for (int i = 0; i < TIMEOUT; i++) {
         tick();
         if (dut->trap) trap_seen = true;
-        uint8_t irq = (uint8_t)dut->multi_core_top__DOT__irq_timer;
+        uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
         if (irq & 0xE) irq_hi_clean = false;
         if (dsram_rd(DONE_C0) == 0x90) { done_ok = true; break; }
     }
@@ -872,7 +872,7 @@ static void tc9_1() {
         for (int i = 0; i < 150; i++) {
             tick();
             if (dut->trap) trap_seen = true;
-            uint8_t irq = (uint8_t)dut->multi_core_top__DOT__irq_timer;
+            uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
             if (irq & 0xE) irq_hi_clean = false;
             if (irq & 0x1) { irq0_ok = true; irq0_cycle = i; break; }
         }
@@ -1013,7 +1013,7 @@ static void tc9_2() {
         for (int i = 0; i < 400; i++) {
             tick();
             if (dut->trap) trap_seen = true;
-            uint8_t irq = (uint8_t)dut->multi_core_top__DOT__irq_timer;
+            uint8_t irq = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
             if ((irq & 0xF) == 0xF) { all_irq_ok = true; irq_cycle = i; break; }
         }
     }
@@ -1280,7 +1280,7 @@ static void tc10_2() {
 // ---------------------------------------------------------------------------
 
 // TC-11.0: UART_RX_IRQ_ROUTED_THROUGH_PLIC_TO_CORE0
-// Core 0 enables PLIC source 0 (UART RX), then spins.
+// Core 0 enables PLIC source 1 (UART RX), then spins.
 // Testbench drives one UART frame; checks irq_uart_rx and core0_irq[2] assert,
 // while core1-3 irq[2] remain 0.
 static void tc11_0() {
@@ -1290,8 +1290,8 @@ static void tc11_0() {
     static const uint32_t spin[]  = { 0x0000006F };
     static const uint32_t prog0[] = {
         0x100300B7,  // lui  x1, 0x10030      PLIC base 0x10030000
-        0x00100113,  // addi x2, x0, 1        source 0 enable bit
-        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 1 (src0=UART RX)
+        0x00200113,  // addi x2, x0, 2        source 1 enable bit
+        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 2 (src1=UART RX)
         0x100002B7,  // lui  x5, 0x10000      UART base 0x10000000
         0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
         0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2  (irq_rx = irq_en[1] && !rx_empty)
@@ -1339,17 +1339,17 @@ static void tc11_0() {
     for (int i = 0; i < 100; i++) {
         tick();
         if (dut->trap) trap_seen = true;
-        if (dut->multi_core_top__DOT__irq_uart_rx) { irq_rx_seen = true; break; }
+        if (dut->rootp->multi_core_top__DOT__irq_uart_rx) { irq_rx_seen = true; break; }
     }
 
-    uint32_t c0 = dut->multi_core_top__DOT__core0_irq;
-    uint32_t c1 = dut->multi_core_top__DOT__core1_irq;
-    uint32_t c2 = dut->multi_core_top__DOT__core2_irq;
-    uint32_t c3 = dut->multi_core_top__DOT__core3_irq;
+    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
+    uint32_t c1 = dut->rootp->multi_core_top__DOT__core1_irq;
+    uint32_t c2 = dut->rootp->multi_core_top__DOT__core2_irq;
+    uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
 
     check(done_ok,                        "DONE_C0=0xB0 (Core 0 configured PLIC ENABLE0)");
     check(irq_rx_seen,                    "irq_uart_rx asserted after UART frame");
-    check((c0 & (1u<<2)) != 0,           "core0_irq[2] asserted (src0 enabled on core0)");
+    check((c0 & (1u<<2)) != 0,           "core0_irq[2] asserted (src1 enabled on core0)");
     check((c1 & (1u<<2)) == 0,           "core1_irq[2] = 0 (ENABLE1 not configured)");
     check((c2 & (1u<<2)) == 0,           "core2_irq[2] = 0 (ENABLE2 not configured)");
     check((c3 & (1u<<2)) == 0,           "core3_irq[2] = 0 (ENABLE3 not configured)");
@@ -1402,13 +1402,13 @@ static void tc11_1() {
         for (int i = 0; i < 100; i++) {
             tick();
             if (dut->trap) trap_seen = true;
-            uint8_t it = (uint8_t)dut->multi_core_top__DOT__irq_timer;
+            uint8_t it = (uint8_t)dut->rootp->multi_core_top__DOT__irq_timer;
             if ((it >> 1) & 1) { irq_t1_seen = true; t1_cycle = i; break; }
         }
     }
 
-    uint32_t c1      = dut->multi_core_top__DOT__core1_irq;
-    uint8_t  pending = (uint8_t)dut->multi_core_top__DOT__plic0__DOT__pending;
+    uint32_t c1      = dut->rootp->multi_core_top__DOT__core1_irq;
+    uint8_t  pending = (uint8_t)dut->rootp->multi_core_top__DOT__plic0__DOT__pending;
 
     char tbuf[80];
     snprintf(tbuf, sizeof(tbuf),
@@ -1424,7 +1424,7 @@ static void tc11_1() {
 }
 
 // TC-11.2: PER_CORE_PLIC_ENABLE_MASK_ISOLATES_IRQ
-// Core 2 enables PLIC source 0 on ENABLE2 only; testbench drives one UART frame.
+// Core 2 enables PLIC source 1 on ENABLE2 only; testbench drives one UART frame.
 // Verifies core2_irq[2] asserts while other cores' irq[2] stay 0.
 static void tc11_2() {
     printf("\n--- TC-11.2: PER_CORE_PLIC_ENABLE_MASK_ISOLATES_IRQ ---\n");
@@ -1433,8 +1433,8 @@ static void tc11_2() {
     static const uint32_t spin[]  = { 0x0000006F };
     static const uint32_t prog2[] = {
         0x100300B7,  // lui  x1, 0x10030      PLIC base
-        0x00100113,  // addi x2, x0, 1        source 0 enable bit
-        0x0020A623,  // sw   x2, 0x0C(x1)     ENABLE2 = 1 (src0 on core 2 only)
+        0x00200113,  // addi x2, x0, 2        source 1 enable bit
+        0x0020A623,  // sw   x2, 0x0C(x1)     ENABLE2 = 2 (src1 on core 2 only)
         0x100002B7,  // lui  x5, 0x10000      UART base
         0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
         0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2
@@ -1482,13 +1482,13 @@ static void tc11_2() {
         if (dut->trap) trap_seen = true;
     }
 
-    uint32_t c0 = dut->multi_core_top__DOT__core0_irq;
-    uint32_t c1 = dut->multi_core_top__DOT__core1_irq;
-    uint32_t c2 = dut->multi_core_top__DOT__core2_irq;
-    uint32_t c3 = dut->multi_core_top__DOT__core3_irq;
+    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
+    uint32_t c1 = dut->rootp->multi_core_top__DOT__core1_irq;
+    uint32_t c2 = dut->rootp->multi_core_top__DOT__core2_irq;
+    uint32_t c3 = dut->rootp->multi_core_top__DOT__core3_irq;
 
     check(done_ok,                        "DONE_C2=0xB2 (Core 2 configured PLIC ENABLE2)");
-    check((c2 & (1u<<2)) != 0,           "core2_irq[2] asserted (src0 enabled on core2)");
+    check((c2 & (1u<<2)) != 0,           "core2_irq[2] asserted (src1 enabled on core2)");
     check((c0 & (1u<<2)) == 0,           "core0_irq[2] = 0 (ENABLE0 not set)");
     check((c1 & (1u<<2)) == 0,           "core1_irq[2] = 0 (ENABLE1 not set)");
     check((c3 & (1u<<2)) == 0,           "core3_irq[2] = 0 (ENABLE3 not set)");
@@ -1496,9 +1496,8 @@ static void tc11_2() {
 }
 
 // TC-11.3: PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE
-// Core 0 enables src0, polls PENDING (not CLAIM — src0 returns 0 for both
-// "claimed" and "none pending"), drains the UART FIFO to de-assert irq_uart_rx,
-// reads CLAIM0 (= 0), writes ack, verifies PENDING clears.
+// Core 0 enables src1, polls CLAIM0 until non-zero, drains the UART FIFO to
+// de-assert irq_uart_rx, reads CLAIM0 (= 1), writes ack, verifies PENDING clears.
 static void tc11_3() {
     printf("\n--- TC-11.3: PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE ---\n");
     tc_begin("TC-11.3");
@@ -1506,22 +1505,22 @@ static void tc11_3() {
     static const uint32_t spin[]  = { 0x0000006F };
     static const uint32_t prog0[] = {
         0x100300B7,  // lui  x1, 0x10030      PLIC base
-        0x00100113,  // addi x2, x0, 1
-        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 1
+        0x00200113,  // addi x2, x0, 2        source 1 enable bit
+        0x0020A223,  // sw   x2, 4(x1)        ENABLE0 = 2
         0x100002B7,  // lui  x5, 0x10000      UART base
         0x00200313,  // addi x6, x0, 2        irq_en[1] = RX-ready IRQ en
         0x0062A823,  // sw   x6, 0x10(x5)     UART_IRQ_EN = 2  (irq_rx = irq_en[1] && !rx_empty)
-        // poll PENDING (not CLAIM: src0 ID=0 is indistinguishable from "none")
-        0x0000A183,  // lw   x3, 0(x1)        PENDING  ← poll
-        0xFE018EE3,  // beq  x3, x0, -4       loop while PENDING=0
+        // poll CLAIM0 (0 = none, so UART RX reads as 1)
+        0x0180A183,  // lw   x3, 0x18(x1)     CLAIM0  ← poll
+        0xFE018EE3,  // beq  x3, x0, -4       loop while CLAIM0=0
         // drain UART RX FIFO then disable irq_en to guarantee irq_uart_rx=0 before ack
         0x00452483,  // lw   x9, 4(x5)        read RX_DATA (pops FIFO; x5 = UART base)
         0x0002A823,  // sw   x0, 0x10(x5)     UART_IRQ_EN = 0  (irq_rx = irq_en[1]&&!rx_empty → 0)
-        // read CLAIM0 — returns 0 (source ID for UART RX)
+        // read CLAIM0 — returns 1 (source ID for UART RX)
         0x0180A183,  // lw   x3, 0x18(x1)     CLAIM0
         0x00004237,  // lui  x4, 4             x4 = 0x4000
         0x20020213,  // addi x4, x4, 0x200    x4 = PDATA = 0x4200
-        0x00322023,  // sw   x3, 0(x4)        PDATA = 0
+        0x00322023,  // sw   x3, 0(x4)        PDATA = 1
         0x0030AC23,  // sw   x3, 0x18(x1)     ACK CLAIM0 (irq_uart_rx=0 → PENDING clears and stays 0)
         0x0000A283,  // lw   x5, 0(x1)        PENDING (should be 0 after ack; overwrites x5)
         0x00522223,  // sw   x5, 4(x4)        PDATA+4 = 0
@@ -1545,7 +1544,7 @@ static void tc11_3() {
     bool trap_seen = false;
     bool done_ok   = false;
 
-    // Let Core 0 set up ENABLE0 and enter PENDING poll before the frame arrives
+    // Let Core 0 set up ENABLE0 and enter CLAIM poll before the frame arrives
     for (int i = 0; i < BAUD_DIV; i++) tick();
 
     // Drive 8N1 frame for 0xA5 — Core 0 is in poll loop
@@ -1566,10 +1565,10 @@ static void tc11_3() {
         if (dsram_rd(DONE_C0) == 0xB3) { done_ok = true; break; }
     }
 
-    uint32_t c0 = dut->multi_core_top__DOT__core0_irq;
+    uint32_t c0 = dut->rootp->multi_core_top__DOT__core0_irq;
 
     check(done_ok,                           "DONE_C0=0xB3 (Core 0 claimed and acked IRQ)");
-    check(dsram_rd(PDATA)      == 0u,        "PDATA = 0 (CLAIM0 returned source ID 0 for UART RX)");
+    check(dsram_rd(PDATA)      == 1u,        "PDATA = 1 (CLAIM0 returned source ID 1 for UART RX)");
     check(dsram_rd(PDATA + 4u) == 0u,        "PDATA+4 = 0 (PENDING cleared after ack)");
     check((c0 & (1u<<2)) == 0,              "core0_irq[2] = 0 after CLAIM ack");
     check(!trap_seen,                         "trap[3:0] = 0 throughout");

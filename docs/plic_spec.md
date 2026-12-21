@@ -7,12 +7,12 @@
 
 ## 1. Overview
 
-The Platform-Level Interrupt Controller (PLIC) is the central interrupt routing hub for the multi-core system. It aggregates 8 interrupt sources (2 active in Phase 1), filters them per-core through enable masks and priority levels, and delivers the highest-priority pending interrupt to each core's PicoRV32 IRQ lines.
+The Platform-Level Interrupt Controller (PLIC) is the central interrupt routing hub for the multi-core system. It aggregates up to 7 interrupt sources (2 active in Phase 1), filters them per-core through enable masks and priority levels, and delivers the highest-priority pending interrupt to each core's PicoRV32 IRQ lines.
 
 It sits on the peripheral data bus at base address `0x1003_0000`, reached via `addr_decoder` as the `plic` target.
 
 **Key features:**
-- 8 interrupt sources (IDs 0–7); 2 active in Phase 1 (UART RX/TX), 6 reserved for Phase 2
+- 7 interrupt source IDs (1–7); ID 0 means "none". 2 active in Phase 1 (UART RX/TX), 5 reserved for Phase 2
 - Per-core enable masks — each core independently enables/disables individual sources
 - 4-bit priority per source, packed into one 32-bit register
 - Per-core claim registers — read returns the highest pending enabled source ID; write acknowledges and clears it
@@ -28,11 +28,12 @@ The PLIC feeds the PicoRV32 `irq[31:0]` input vector. It drives `IRQ[2]` (UART R
 
 | Source ID | Signal | Description | PicoRV32 IRQ |
 |---|---|---|---|
-| 0 | `irq_uart_rx` | UART RX data available | `IRQ[2]` |
-| 1 | `irq_uart_tx` | UART TX FIFO empty | `IRQ[3]` |
-| 2 | *(reserved)* | GPIO — Phase 2 | — |
-| 3 | *(reserved)* | SPI — Phase 2 | — |
-| 4–7 | *(reserved)* | Phase 2 | — |
+| 0 | *(none)* | Not a source: a CLAIM read of 0 means no interrupt | — |
+| 1 | `irq_uart_rx` | UART RX data available | `IRQ[2]` |
+| 2 | `irq_uart_tx` | UART TX FIFO empty | `IRQ[3]` |
+| 3 | *(reserved)* | GPIO — Phase 2 | — |
+| 4 | *(reserved)* | SPI — Phase 2 | — |
+| 5–7 | *(reserved)* | Phase 2 | — |
 
 > **Timer IRQs are not PLIC sources.** `irq_timer[N]` connects directly to `IRQ[0]` on core N from `sys_timer`. It passes through the PLIC module as a wire but does not enter the `src` aggregation, `PENDING`, enable, priority, or claim logic.
 
@@ -54,8 +55,8 @@ module plic (
     output reg  [31:0] mem_rdata,
 
     // Interrupt source inputs (level-sensitive, from peripherals)
-    input  wire        irq_uart_rx,     // source 0
-    input  wire        irq_uart_tx,     // source 1
+    input  wire        irq_uart_rx,     // source 1
+    input  wire        irq_uart_tx,     // source 2
     input  wire [ 3:0] irq_timer,       // timer IRQs; pass-through to IRQ[0], not PLIC sources
 
     // Per-core IRQ outputs to PicoRV32 irq[31:0]
@@ -76,8 +77,8 @@ module plic (
 | `mem_wstrb` | in | 4 | Write strobes; `4'b0` = read |
 | `mem_ready` | out | 1 | Acknowledgement; asserted for one cycle |
 | `mem_rdata` | out | 32 | Read data; valid when `mem_ready` is high |
-| `irq_uart_rx` | in | 1 | UART RX interrupt (source 0) |
-| `irq_uart_tx` | in | 1 | UART TX interrupt (source 1) |
+| `irq_uart_rx` | in | 1 | UART RX interrupt (source 1) |
+| `irq_uart_tx` | in | 1 | UART TX interrupt (source 2) |
 | `irq_timer` | in | 4 | Timer IRQs; pass-through to `IRQ[0]` per core — not wired into PLIC source logic |
 | `core0_irq` | out | 32 | PicoRV32 `irq[31:0]` for core 0 |
 | `core1_irq` | out | 32 | PicoRV32 `irq[31:0]` for core 1 |
@@ -90,12 +91,13 @@ module plic (
 
 ### 4.1 Source aggregation
 
-The active interrupt inputs are assembled into an 8-bit vector. Only sources 0–1 are wired; bits 2–7 are tied to zero pending Phase 2 peripherals:
+The active interrupt inputs are assembled into an 8-bit vector. Only sources 1–2 are wired; bit 0 and bits 3–7 are tied to zero pending Phase 2 peripherals:
 
 ```verilog
-wire [7:0] src = {6'b0,           // [7:2] reserved (Phase 2)
-                  irq_uart_tx,    // [1]
-                  irq_uart_rx};   // [0]
+wire [7:0] src = {5'b0,           // [7:3] reserved (Phase 2)
+                  irq_uart_tx,    // [2]
+                  irq_uart_rx,    // [1]
+                  1'b0};          // [0] no source
 ```
 
 All inputs are level-sensitive. The PLIC samples `src` combinationally; no edge detection. `irq_timer` is not part of `src` — it bypasses the aggregation and drives `IRQ[0]` directly.
@@ -113,7 +115,7 @@ Four 8-bit registers, one per core (`enable[0:3]`). `enable[C][N] == 1` means co
 One 4-bit priority field per source, packed into a single 32-bit register:
 
 ```
-PRIORITY[3:0]   = priority of source 0
+PRIORITY[3:0]   = unused (no source 0)
 PRIORITY[7:4]   = priority of source 1
 ...
 PRIORITY[31:28] = priority of source 7
@@ -140,7 +142,7 @@ Base address: `0x1003_0000`.
 | `0x08` | `ENABLE1` | R/W | `0x00` | Enable mask for core 1 |
 | `0x0C` | `ENABLE2` | R/W | `0x00` | Enable mask for core 2 |
 | `0x10` | `ENABLE3` | R/W | `0x00` | Enable mask for core 3 |
-| `0x14` | `PRIORITY` | R/W | `0x00` | 4-bit priority per source, packed; bits[3:0]=src0…bits[31:28]=src7 |
+| `0x14` | `PRIORITY` | R/W | `0x00` | 4-bit priority per source, packed; bits[3:0]=unused…bits[31:28]=src7 |
 | `0x18` | `CLAIM0` | R/W | — | Core 0: read=highest pending enabled ID (0=none); write=ack |
 | `0x1C` | `CLAIM1` | R/W | — | Core 1 |
 | `0x20` | `CLAIM2` | R/W | — | Core 2 |
@@ -159,8 +161,8 @@ The PLIC drives a full 32-bit `irq[31:0]` vector per core. Only the bits corresp
 |---|---|---|
 | `IRQ[0]` | Timer (direct from `sys_timer`) | Bypasses PLIC; wired directly |
 | `IRQ[1]` | *(reserved)* | PicoRV32 built-in timer; keep free |
-| `IRQ[2]` | UART RX (PLIC source 0) | Driven by PLIC |
-| `IRQ[3]` | UART TX (PLIC source 1) | Driven by PLIC |
+| `IRQ[2]` | UART RX (PLIC source 1) | Driven by PLIC |
+| `IRQ[3]` | UART TX (PLIC source 2) | Driven by PLIC |
 | `IRQ[4]` | Spinlock released | Phase 2; tie to 0 for now |
 | `IRQ[5:31]` | *(reserved)* | Tie to 0 |
 
@@ -168,8 +170,8 @@ For core N:
 
 ```verilog
 assign coreN_irq[0]    = irq_timer[N];           // direct — not through PLIC
-assign coreN_irq[2]    = pending[0] & enable[N][0];  // UART RX
-assign coreN_irq[3]    = pending[1] & enable[N][1];  // UART TX
+assign coreN_irq[2]    = pending[1] & enable[N][1];  // UART RX
+assign coreN_irq[3]    = pending[2] & enable[N][2];  // UART TX
 assign coreN_irq[31:4] = 28'b0;                  // reserved
 assign coreN_irq[1]    = 1'b0;                   // reserved
 ```

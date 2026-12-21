@@ -101,7 +101,7 @@ Implementation: a down-counter reloaded from BAUD_DIV on each underflow; the rel
 | `PARITY` | Transmits computed parity bit (skipped if parity=NONE) |
 | `STOP` | Drives TX high for one baud period (stop bit); then returns to IDLE |
 
-The transmitter reads from the TX FIFO at the start of each new frame. It asserts `tx_fifo_empty_irq` (→ IRQ[3]) when the FIFO drains to zero.
+The transmitter reads from the TX FIFO at the start of each new frame. It drives `tx_fifo_empty_irq` (→ IRQ[3]) high whenever the FIFO is empty (see §4.2).
 
 ### 3.3 UART Receiver
 
@@ -136,7 +136,7 @@ Both TX and RX use 16-entry × 8-bit FIFOs.
 | Read side | UART TX FSM on frame start | Bus read of RX_DATA |
 | Full condition | STATUS[0] = 0 (TX not ready) | — |
 | Non-empty condition | — | STATUS[1] = 1 (RX available) |
-| Overflow | Write dropped silently; TX_FULL sticky in STATUS | Write dropped; RX_OVF sticky in STATUS |
+| Overflow | Write dropped silently; no error flag | New byte dropped; RX_OVF sticky in STATUS |
 
 > Q7 open: FIFO depth 16 assumed but not confirmed with FW team.
 
@@ -150,12 +150,12 @@ Base address: `0x1000_0000`. All registers are 32-bit word-addressed; byte enabl
 |---|---|---|---|---|
 | `0x00` | `TX_DATA` | W | — | Byte to transmit in bits[7:0]. Firmware must check STATUS[0]=1 before writing. If FIFO is full, write is dropped. |
 | `0x04` | `RX_DATA` | R | — | bits[7:0] = received data byte; bit[31]=1 means the read is valid (FIFO non-empty). Reading dequeues one entry. |
-| `0x08` | `STATUS` | R | `0x0001` | See §4.1 |
+| `0x08` | `STATUS` | R/W1C | `0x0001` | See §4.1. bits[3:0] read-only; bits[6:4] write-1-to-clear |
 | `0x0C` | `BAUD_DIV` | R/W | `434` | Integer divider: `baud = clk_freq / BAUD_DIV`. Must not be written while a frame is in flight (TX busy or RX active). |
 | `0x10` | `IRQ_EN` | R/W | `0x0000` | See §4.2 |
 | `0x14` | `PARITY_CFG` | R/W | `0x0000` | bits[1:0]: `00`=none, `01`=odd, `10`=even |
 
-### 4.1 STATUS register (`0x08`, read-only)
+### 4.1 STATUS register (`0x08`, read / write-1-to-clear)
 
 | Bit | Name | Description |
 |---|---|---|
@@ -163,20 +163,35 @@ Base address: `0x1000_0000`. All registers are 32-bit word-addressed; byte enabl
 | 1 | `RX_AVAIL` | 1 = RX FIFO has data; safe to read RX_DATA |
 | 2 | `TX_BUSY` | 1 = a frame is currently being transmitted |
 | 3 | `RX_BUSY` | 1 = a frame is currently being received |
-| 4 | `FRAME_ERR` | Sticky: stop bit was 0 on last received frame; write any value to STATUS to clear |
-| 5 | `PARITY_ERR` | Sticky: parity mismatch on last received frame; write any value to STATUS to clear |
-| 6 | `RX_OVF` | Sticky: RX FIFO overflow (data was dropped); write any value to STATUS to clear |
+| 4 | `FRAME_ERR` | Sticky: a received stop bit was 0; write 1 to this bit in STATUS to clear (W1C) |
+| 5 | `PARITY_ERR` | Sticky: a received parity bit did not match; write 1 to this bit in STATUS to clear (W1C) |
+| 6 | `RX_OVF` | Sticky: RX FIFO overflow (data was dropped); write 1 to this bit in STATUS to clear (W1C) |
 | 31:7 | — | Reserved, reads 0 |
+
+**Clearing the sticky bits (write-1-to-clear).** A write to STATUS clears each of bits[6:4] whose bit in the written value is 1; a 0 leaves that bit unchanged, so writing `0x0` clears nothing. Bits[6:4] are in byte lane 0, so the write must enable `mem_wstrb[0]` (a byte store to `0x09`–`0x0B` clears nothing). Bits[3:0] ignore writes. If an error is detected on the same clock edge as the write that clears it, the error wins and the bit stays set.
+
+Recommended firmware pattern — clears exactly the errors that were seen, so an error arriving between the read and the write is kept for the next read:
+
+```c
+uint32_t s = UART_STATUS;
+if (s & 0x70) {
+    handle_errors(s);
+    UART_STATUS = s & 0x70;   // W1C: clear only what was seen
+}
+```
 
 ### 4.2 IRQ_EN register (`0x10`, read/write)
 
 | Bit | Name | IRQ line | Description |
 |---|---|---|---|
-| 0 | `TX_IRQ_EN` | IRQ[3] | 1 = assert IRQ[3] when TX FIFO becomes empty |
-| 1 | `RX_IRQ_EN` | IRQ[2] | 1 = assert IRQ[2] when RX FIFO receives a byte |
+| 0 | `TX_IRQ_EN` | IRQ[3] | 1 = IRQ[3] is asserted for as long as the TX FIFO is empty |
+| 1 | `RX_IRQ_EN` | IRQ[2] | 1 = IRQ[2] is asserted for as long as the RX FIFO holds data |
 | 31:2 | — | — | Reserved, writes ignored |
 
-Both IRQs are level-sensitive and held until the firmware services the condition (reads RX_DATA / writes TX_DATA).
+Both IRQs are level-sensitive: each follows its FIFO condition, not an event.
+
+- **RX (IRQ[2]):** high while the RX FIFO is non-empty; drops when firmware reads `RX_DATA` until the FIFO is empty.
+- **TX (IRQ[3]):** high while the TX FIFO is empty, so it asserts as soon as `TX_IRQ_EN` is set with nothing queued. Writing `TX_DATA` drops it, and it re-asserts when the FIFO drains again. To stop it when there is nothing more to send, clear `TX_IRQ_EN`.
 
 ---
 
@@ -231,7 +246,7 @@ uint8_t byte = UART_RX_DATA & 0xFF;
 
 1. Enable: `UART_IRQ_EN |= 0x2;`
 2. In IRQ handler (triggered on IRQ[2]): read `RX_DATA` until `STATUS[1]=0`
-3. IRQ clears automatically when FIFO is drained
+3. `irq_rx` de-asserts by itself once the FIFO is empty. It feeds the PLIC rather than the core directly, so the handler must also acknowledge it there; see `plic_spec.md` §7 for the claim/acknowledge steps
 
 ### Baud rate configuration
 
@@ -251,11 +266,11 @@ Write BAUD_DIV only while STATUS[2]=0 (TX not busy) and STATUS[3]=0 (RX not busy
 
 | Error | Hardware flag | Cause | Firmware action |
 |---|---|---|---|
-| Framing error | STATUS[4] `FRAME_ERR` | Stop bit sampled as 0 | Discard received byte; write STATUS to clear |
-| Parity error | STATUS[5] `PARITY_ERR` | Computed parity ≠ received parity | Discard received byte; write STATUS to clear |
-| RX overflow | STATUS[6] `RX_OVF` | RX FIFO full when new byte arrived | Byte dropped; write STATUS to clear; adjust polling rate |
+| Framing error | STATUS[4] `FRAME_ERR` | Stop bit sampled as 0 | Discard received byte; write `0x10` to STATUS to clear |
+| Parity error | STATUS[5] `PARITY_ERR` | Computed parity ≠ received parity | Discard received byte; write `0x20` to STATUS to clear |
+| RX overflow | STATUS[6] `RX_OVF` | RX FIFO full when new byte arrived | Byte dropped; write `0x40` to STATUS to clear; adjust polling rate |
 
-Error flags are sticky — they hold until firmware explicitly clears them by writing (any value) to the STATUS register.
+Error flags are sticky — they hold until firmware explicitly clears them by writing a 1 to the corresponding STATUS bit (write-1-to-clear; see §4.1). Each flag is cleared independently.
 
 ---
 

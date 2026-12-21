@@ -388,15 +388,14 @@ static void tc13_double_ack_guard() {
 
     bus_idle(); tick();
 
-    // The double-ack guard (!mem_ready) is not present in the RTL — it is
-    // dead code because PicoRV32 drops mem_valid on the same posedge it sees
-    // mem_ready. Without the guard, mem_ready pulses every cycle while
-    // mem_valid is held high. This corner case never occurs in real operation.
-    // The check below documents the actual behaviour; for the normal 1-pulse
-    // case see TC-SPL-11.
-    check(ready_pulses == 8,
-          "mem_ready pulses every cycle while mem_valid held (got " +
-          std::to_string(ready_pulses) + " — no guard; see TC-SPL-11 for normal use)");
+    // The RTL guards on (mem_valid && !mem_ready), so a request is accepted
+    // only on cycles where mem_ready was low: with mem_valid held high,
+    // mem_ready alternates 1,0,1,0... — 4 pulses in 8 cycles, never two
+    // back-to-back.  PicoRV32 drops mem_valid the cycle it sees mem_ready,
+    // so in real operation each transaction gets exactly 1 pulse (TC-SPL-11).
+    check(ready_pulses == 4,
+          "mem_ready alternates while mem_valid held: 4 pulses in 8 cycles (got " +
+          std::to_string(ready_pulses) + ")");
 }
 
 // ---------------------------------------------------------------------------
@@ -448,32 +447,47 @@ static void tc15_no_effect_when_invalid() {
 }
 
 // ---------------------------------------------------------------------------
-// TC-SPL-16 — Reserved address access does not corrupt state or hang bus
+// TC-SPL-16 — Reserved offsets (0x20-0xFF) do not alias onto LOCK0-LOCK7
+//
+// Every reserved word offset must:
+//   - acknowledge in 1 cycle (no hang)
+//   - read as 1 ("busy") with no side effect — it must not take a real lock
+//   - ignore writes — writing 0 must not release a real lock
+// Before the fix, only addr[4:2] was decoded, so 0x20 hit LOCK0, 0x24 hit
+// LOCK1 and so on; this test fails on that RTL.
 // ---------------------------------------------------------------------------
 static void tc16_reserved_address() {
-    tc_begin("TC-SPL-16  Reserved address (0x20-0xFF): no hang, no state corruption");
+    tc_begin("TC-SPL-16  Reserved offsets 0x20-0xFF: no alias onto real locks");
 
     reset();
-    bus_read(lock_off(0)); // acquire LOCK0
-    bus_read(lock_off(7)); // acquire LOCK7
+    bus_read(lock_off(0)); // hold LOCK0
+    bus_read(lock_off(7)); // hold LOCK7; LOCK1-LOCK6 stay free
 
-    // Read at first reserved offset
-    int waited_r = 0;
-    bus_read(0x20, &waited_r);
-    check(waited_r <= 2, "Bus read to reserved offset 0x20 did not hang");
+    // Reads: every reserved word returns 1, acks in 1 cycle
+    bool reads_busy = true, reads_fast = true;
+    for (int off = 0x20; off <= 0xFC; off += 4) {
+        int waited = 0;
+        uint32_t v = bus_read((uint8_t)off, &waited);
+        if (v != 1)      reads_busy = false;
+        if (waited != 1) reads_fast = false;
+    }
+    check(reads_busy, "Every reserved offset 0x20-0xFC reads 1 (busy)");
+    check(reads_fast, "Every reserved read acknowledged in 1 cycle (no hang)");
 
-    // Write 1 to a mid-range reserved offset.
-    // Write-1 is a no-op per spec §3.4, so this is safe even though the RTL
-    // aliases 0x80 (mem_addr[4:2]=000) onto LOCK0 — it cannot release it.
-    // Using write-0 here would release LOCK0 via the alias.
-    bus_write(0x80, 0x1);
-    // If we reach here, bus did not hang
+    // Writes of 0 (the release value) to every reserved word
+    bool writes_fast = true;
+    for (int off = 0x20; off <= 0xFC; off += 4) {
+        if (bus_write((uint8_t)off, 0x0) != 1) writes_fast = false;
+    }
+    check(writes_fast, "Every reserved write acknowledged in 1 cycle (no hang)");
 
-    // LOCK0 and LOCK7 must remain held
-    uint32_t v0 = bus_read(lock_off(0));
-    uint32_t v7 = bus_read(lock_off(7));
-    check(v0 == 1, "LOCK0 still held after reserved-address access");
-    check(v7 == 1, "LOCK7 still held after reserved-address access");
+    // Real locks: held ones still held, free ones still free
+    check(bus_read(lock_off(0)) == 1, "LOCK0 still held after write-0 to all reserved offsets");
+    check(bus_read(lock_off(7)) == 1, "LOCK7 still held after write-0 to all reserved offsets");
+    bool middle_free = true;
+    for (int n = 1; n <= 6; n++)
+        if (bus_read(lock_off(n)) != 0) middle_free = false;
+    check(middle_free, "LOCK1-LOCK6 still free after reading all reserved offsets");
 }
 
 // ---------------------------------------------------------------------------
