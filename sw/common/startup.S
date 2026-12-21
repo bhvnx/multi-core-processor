@@ -14,6 +14,12 @@
  *   3. Core 0 zeroes .bss in DSRAM.
  *   4. All cores call main().
  *   5. main() should not return; spin on trap if it does.
+ *
+ * Vector layout (PicoRV32 PROGADDR_RESET = 0x00, PROGADDR_IRQ = 0x10):
+ *   0x00  j _reset       reset vector
+ *   0x10  j _irq_entry   interrupt vector
+ * The reset code itself lives after the vector at 0x10, so it cannot
+ * run straight through into the interrupt vector.
  */
 
     .section .text.start
@@ -21,6 +27,13 @@
     .type   _start, @function
 
 _start:
+    j       _reset                  /* 0x00: reset vector */
+
+    .org    0x10
+_irq_vector:
+    j       _irq_entry              /* 0x10: interrupt vector */
+
+_reset:
     /* ------------------------------------------------------------------ */
     /* 1. Set stack pointer from Core ID register (0xFFFF_FFFC)            */
     /*    sp = (core_id + 1) * 0x1000                                      */
@@ -91,6 +104,60 @@ _start:
     j       .hang
 
     .size _start, . - _start
+
+    /* ------------------------------------------------------------------ */
+    /* Interrupt entry                                                     */
+    /*                                                                     */
+    /* PicoRV32 does not save any registers on an IRQ. On entry:           */
+    /*   q0 = return address, q1 = bitmask of pending IRQs                 */
+    /* Interrupts stay blocked until retirq. Only caller-saved registers   */
+    /* are stacked; the C dispatcher preserves the callee-saved ones.      */
+    /* ------------------------------------------------------------------ */
+    .text
+    .global _irq_entry
+    .type   _irq_entry, @function
+_irq_entry:
+    addi    sp, sp, -64
+    sw      ra,  0(sp)
+    sw      t0,  4(sp)
+    sw      t1,  8(sp)
+    sw      t2, 12(sp)
+    sw      a0, 16(sp)
+    sw      a1, 20(sp)
+    sw      a2, 24(sp)
+    sw      a3, 28(sp)
+    sw      a4, 32(sp)
+    sw      a5, 36(sp)
+    sw      a6, 40(sp)
+    sw      a7, 44(sp)
+    sw      t3, 48(sp)
+    sw      t4, 52(sp)
+    sw      t5, 56(sp)
+    sw      t6, 60(sp)
+
+    .insn r 0x0b, 0, 0, a0, x1, x0  /* getq a0, q1 : pending IRQ bitmask */
+    call    irq_dispatch            /* void irq_dispatch(uint32_t pending) */
+
+    lw      ra,  0(sp)
+    lw      t0,  4(sp)
+    lw      t1,  8(sp)
+    lw      t2, 12(sp)
+    lw      a0, 16(sp)
+    lw      a1, 20(sp)
+    lw      a2, 24(sp)
+    lw      a3, 28(sp)
+    lw      a4, 32(sp)
+    lw      a5, 36(sp)
+    lw      a6, 40(sp)
+    lw      a7, 44(sp)
+    lw      t3, 48(sp)
+    lw      t4, 52(sp)
+    lw      t5, 56(sp)
+    lw      t6, 60(sp)
+    addi    sp, sp, 64
+
+    .insn r 0x0b, 0, 2, x0, x0, x0  /* retirq : return to q0, re-enable IRQs */
+    .size _irq_entry, . - _irq_entry
 
     /* ------------------------------------------------------------------ */
     /* Synchronisation flag in .bss (zeroed by Core 0 bss-clear, then set */

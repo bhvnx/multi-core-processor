@@ -29,7 +29,14 @@
 
 /* STATUS bits */
 #define UART_TX_READY       (1u << 0)
+#define UART_RX_AVAIL       (1u << 1)
+
+/* RX_DATA read value: bit 31 = a byte was popped, bits [7:0] = the byte */
 #define UART_RX_VALID       (1u << 31)
+
+/* IRQ_EN bits (note: not the same order as the PLIC enable bits) */
+#define UART_IRQ_EN_TX      (1u << 0)   /* TX FIFO empty */
+#define UART_IRQ_EN_RX      (1u << 1)   /* RX FIFO has data */
 
 /* ------------------------------------------------------------------ */
 /* System timer  (base 0x1001_0000)                                    */
@@ -63,6 +70,11 @@
 /* PLIC source IDs */
 #define PLIC_SRC_UART_RX    0u
 #define PLIC_SRC_UART_TX    1u
+
+/* PicoRV32 irq[] input numbers, as wired by plic.v */
+#define IRQ_TIMER           0u
+#define IRQ_UART_RX         2u
+#define IRQ_UART_TX         3u
 
 /* ------------------------------------------------------------------ */
 /* Core ID register  (read-only, 0xFFFF_FFFC)                          */

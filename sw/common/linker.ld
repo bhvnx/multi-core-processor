@@ -19,7 +19,8 @@ ENTRY(_start)
 
 MEMORY {
     ISRAM (rx)  : ORIGIN = 0x00000000, LENGTH = 16K
-    DSRAM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
+    /* The first 16 KB of DSRAM holds the four 4 KB per-core stacks */
+    DSRAM (rwx) : ORIGIN = 0x00004000, LENGTH = 48K
 }
 
 SECTIONS {
@@ -41,6 +42,7 @@ SECTIONS {
     .data : AT(_text_end) {
         _data_start = .;
         *(.data .data.*)
+        *(.sdata .sdata.*)
         _data_end = .;
     } > DSRAM
 
@@ -52,6 +54,7 @@ SECTIONS {
     .bss : {
         _bss_start = .;
         *(.bss .bss.*)
+        *(.sbss .sbss.*)
         *(COMMON)
         _bss_end = .;
     } > DSRAM

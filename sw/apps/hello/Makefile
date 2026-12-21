@@ -17,7 +17,7 @@ HAL      = ../../hal
 
 CFLAGS   = -march=rv32im -mabi=ilp32 \
            -Os -g \
-           -ffreestanding -nostdlib -nostartfiles \
+           -ffreestanding -nostdlib -nostartfiles -fno-jump-tables \
            -fno-pic -fno-pie \
            -Wall -Wextra \
            -I$(COMMON) -I$(HAL)
@@ -31,6 +31,7 @@ LDFLAGS  = -T $(COMMON)/linker.ld \
            -no-pie
 
 SRCS     = $(COMMON)/startup.S \
+           $(COMMON)/irq.c \
            main.c
 
 TARGET   = hello

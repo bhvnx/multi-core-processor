@@ -10,6 +10,20 @@ static inline void uart_putc(char c) {
     MMIO32(UART_TX_DATA) = (uint32_t)(unsigned char)c;
 }
 
+/* Pop one received byte if available. Returns 1 and stores it, else 0. */
+static inline int uart_rx_pop(uint8_t *out) {
+    uint32_t v = MMIO32(UART_RX_DATA);
+    if (!(v & UART_RX_VALID))
+        return 0;
+    *out = (uint8_t)v;
+    return 1;
+}
+
+/* Raise IRQ[2] whenever the RX FIFO holds data. */
+static inline void uart_rx_irq_enable(void) {
+    MMIO32(UART_IRQ_EN) |= UART_IRQ_EN_RX;
+}
+
 /* Send a null-terminated string. */
 static inline void uart_puts(const char *s) {
     while (*s)

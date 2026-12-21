@@ -273,8 +273,44 @@ hello: build_hello run_hello
 wave_hello:
 	$(GTKWAVE) $(HELLO_VCD) &
 
+# -----------------------------------------------------------------------
+# uart_echo firmware simulation (TC-9.1, interrupt-driven UART RX)
+# -----------------------------------------------------------------------
+ECHO_TB     = $(TB_DIR)/bench/tb_echo_fw.cpp
+ECHO_OBJ    = obj_dir_echo
+ECHO_EXE    = $(ECHO_OBJ)/V$(INTG_TOP)
+ECHO_VCD    = echo_fw.vcd
+ECHO_BIN    = ../sw/apps/uart_echo/uart_echo.bin
+
+build_echo: $(ECHO_EXE)
+
+$(ECHO_EXE): $(INTG_SRCS) $(ECHO_TB)
+	$(VERILATOR) $(VFLAGS) $(INTG_TOP) \
+	    -Mdir $(ECHO_OBJ) \
+	    -I../rtl \
+	    --public-flat-rw \
+	    -GISRAM_AWIDTH=10 \
+	    -GDSRAM_AWIDTH=14 \
+	    -Wno-UNUSED \
+	    -Wno-DECLFILENAME \
+	    -Wno-PINCONNECTEMPTY \
+	    -Wno-PINMISSING \
+	    -Wno-BLKSEQ \
+	    -Wno-CASEINCOMPLETE \
+	    -Wno-CASEX \
+	    $(INTG_SRCS) $(ECHO_TB)
+	$(MAKE) -C $(ECHO_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
+
+run_echo: $(ECHO_EXE)
+	$(ECHO_EXE) $(ECHO_BIN)
+
+echo_fw: build_echo run_echo
+
+wave_echo:
+	$(GTKWAVE) $(ECHO_VCD) &
+
 .PHONY: all build build_sram build_intg build_periph build_uart build_sys_timer build_spinlock build_plic \
-        build_hello \
+        build_hello build_echo run_echo echo_fw wave_echo \
         run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic run_hello \
         sram intg periph uart sys_timer spinlock plic hello \
         wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic wave_hello clean
@@ -348,4 +384,5 @@ clean:
 	       $(TIMER_OBJ) $(TIMER_VCD) \
 	       $(SPL_OBJ) $(SPL_VCD) \
 	       $(PLIC_OBJ) $(PLIC_VCD) \
-	       $(HELLO_OBJ) $(HELLO_VCD)
+	       $(HELLO_OBJ) $(HELLO_VCD) \
+	       $(ECHO_OBJ) $(ECHO_VCD)
