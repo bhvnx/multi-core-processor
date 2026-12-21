@@ -35,7 +35,7 @@ SRCS     = $(COMMON)/startup.S \
 
 TARGET   = hello
 
-all: $(TARGET).bin $(TARGET).hex
+all: $(TARGET).bin $(TARGET).hex $(TARGET).mem
 
 $(TARGET).elf: $(SRCS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
@@ -46,10 +46,14 @@ $(TARGET).bin: $(TARGET).elf
 $(TARGET).hex: $(TARGET).elf
 	$(OBJCOPY) -O ihex $< $@
 
+# $readmemh image (one 32-bit word per line) for the FPGA ISRAM INIT_FILE
+$(TARGET).mem: $(TARGET).bin
+	python $(COMMON)/bin2mem.py $< $@
+
 disasm: $(TARGET).elf
 	$(OBJDUMP) -d -M numeric,no-aliases $< | less
 
 clean:
-	rm -f $(TARGET).elf $(TARGET).bin $(TARGET).hex
+	rm -f $(TARGET).elf $(TARGET).bin $(TARGET).hex $(TARGET).mem
 
 .PHONY: all disasm clean
