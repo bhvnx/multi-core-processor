@@ -3,7 +3,8 @@
 # Usage:
 #   make                   — build and run bus_arbiter (default)
 #   make sram              — build and run sram
-#   make uart              — build and run uart (Icarus Verilog)
+#   make uart              — build and run uart (Verilator --timing)
+#   make uart_icarus       — build and run uart with Icarus Verilog instead
 #   make sys_timer          — build and run sys_timer
 #   make spinlock           — build and run spinlock
 #   make plic               — build and run plic
@@ -180,28 +181,49 @@ wave_plic:
 	$(GTKWAVE) $(PLIC_VCD) &
 
 # -----------------------------------------------------------------------
-# uart (Icarus Verilog — event-driven Verilog testbench)
-# The UART TB uses @(posedge clk), wait(), and fork which require a full
-# event-driven simulator; Verilator's C++ flow does not support these.
+# uart (Verilator 5 --binary --timing — event-driven Verilog testbench)
+# The UART TB is pure Verilog and uses @(posedge clk), wait(), # delays and
+# fork/join, so it needs Verilator's --timing scheduler (Verilator >= 5.0).
+#
+# Icarus fallback: make uart_icarus
 # -----------------------------------------------------------------------
 UART_TOP   = uart
+UART_TB_TOP = uart_tb
 UART_SRC   = $(RTL_DIR)/$(UART_TOP).v
 UART_TB    = $(TB_DIR)/bench/uart_tb.v
-UART_EXE   = uart_tb.vvp
+UART_OBJ   = obj_dir_uart
+UART_EXE   = $(UART_OBJ)/V$(UART_TB_TOP)
 UART_VCD   = uart.vcd
 
 build_uart: $(UART_EXE)
 
 $(UART_EXE): $(UART_SRC) $(UART_TB)
-	$(IVERILOG) -g2001 -I $(RTL_DIR) -o $(UART_EXE) $(UART_TB) $(UART_SRC)
+	$(VERILATOR) --binary --timing \
+	    -Wall \
+	    --trace \
+	    --top-module $(UART_TB_TOP) \
+	    -Mdir $(UART_OBJ) \
+	    -I$(RTL_DIR) \
+	    -Wno-UNUSED \
+	    -Wno-CASEINCOMPLETE \
+	    $(UART_TB) $(UART_SRC)
 
 run_uart: $(UART_EXE)
-	$(VVP) $(UART_EXE)
+	$(UART_EXE)
 
 uart: build_uart run_uart
 
 wave_uart:
 	$(GTKWAVE) $(UART_VCD) &
+
+# Icarus Verilog fallback (same testbench)
+UART_VVP   = uart_tb.vvp
+
+$(UART_VVP): $(UART_SRC) $(UART_TB)
+	$(IVERILOG) -g2001 -I $(RTL_DIR) -o $(UART_VVP) $(UART_TB) $(UART_SRC)
+
+uart_icarus: $(UART_VVP)
+	$(VVP) $(UART_VVP)
 
 # -----------------------------------------------------------------------
 VFLAGS     = --cc --exe \
@@ -278,7 +300,7 @@ wave_hello:
 .PHONY: all build build_sram build_intg build_periph build_uart build_sys_timer build_spinlock build_plic \
         build_hello \
         run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic run_hello \
-        sram intg periph uart sys_timer spinlock plic hello \
+        sram intg periph uart uart_icarus sys_timer spinlock plic hello \
         wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic wave_hello clean
 
 # Default target: bus_arbiter
@@ -347,7 +369,7 @@ clean:
 	       $(SRAM_OBJ) $(SRAM_VCD) \
 	       $(INTG_OBJ) $(INTG_VCD) \
 	       $(PERIPH_OBJ) $(PERIPH_VCD) \
-	       $(UART_EXE) $(UART_VCD) \
+	       $(UART_OBJ) $(UART_VVP) $(UART_VCD) \
 	       $(TIMER_OBJ) $(TIMER_VCD) \
 	       $(SPL_OBJ) $(SPL_VCD) \
 	       $(PLIC_OBJ) $(PLIC_VCD) \

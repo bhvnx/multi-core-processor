@@ -289,9 +289,9 @@ initial begin
     // Send 0x55 (D0=1 so uart_tx goes high after start bit — easy edge to catch)
     bus_write(TX_DATA_OFF, 32'h55, 4'b0001);
     @(negedge uart_tx);                   // start bit begins
-    t0 = $time / CLK_PERIOD;
+    t0 = $stime / CLK_PERIOD;
     @(posedge uart_tx);                   // D0=1 → rising edge
-    t1 = $time / CLK_PERIOD;
+    t1 = $stime / CLK_PERIOD;
     dt = t1 - t0;
     check("T-BDG-01 TX baud period = 434 cycles ±1",
           (dt >= BAUD_DIV-1) && (dt <= BAUD_DIV+1));
@@ -304,9 +304,9 @@ initial begin
     bus_write(BAUD_DIV_OFF, 32'd868, 4'b0011);
     bus_write(TX_DATA_OFF,  32'h55,  4'b0001);
     @(negedge uart_tx);
-    t0 = $time / CLK_PERIOD;
+    t0 = $stime / CLK_PERIOD;
     @(posedge uart_tx);
-    t1 = $time / CLK_PERIOD;
+    t1 = $stime / CLK_PERIOD;
     dt = t1 - t0;
     check("T-BDG-03 TX period = 868 cycles after BAUD_DIV=868",
           (dt >= 867) && (dt <= 869));
