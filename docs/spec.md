@@ -120,7 +120,7 @@ Instruction fetches never block data accesses; each core can fetch its next inst
 | Property | Value |
 |---|---|
 | Width | 32 bits |
-| Depth | 16 KB (`SRAM_AWIDTH = 14`) |
+| Depth | 16 KB (`SRAM_AWIDTH = 12`, 4K × 32-bit words) |
 | Interface | PicoRV32 native (valid/ready) |
 | Latency | 1 cycle |
 | Arbitration | None — core has exclusive access |
@@ -132,7 +132,7 @@ Each core's `PROGADDR_RESET` is `0x0000_0000` locally (the SRAM's own address sp
 | Property | Value |
 |---|---|
 | Width | 32 bits |
-| Depth | 64 KB (`SRAM_AWIDTH = 16`) |
+| Depth | 64 KB (`SRAM_AWIDTH = 14`, 16K × 32-bit words) |
 | Interface | PicoRV32 native (valid/ready) |
 | Latency | 1 cycle + arbitration wait |
 | Base address | `0x0000_0000` (from arbiter's perspective) |
@@ -173,11 +173,49 @@ All base addresses and register offsets are in [rtl/memory_map.vh](../rtl/memory
 |---|---|---|---|
 | `0x00` | `TX_DATA` | W | Byte to transmit [7:0]; poll STATUS[0] first |
 | `0x04` | `RX_DATA` | R | Received byte [7:0]; bit[31]=1 means valid |
-| `0x08` | `STATUS` | R | bit[0]=TX ready (FIFO not full), bit[1]=RX available |
+| `0x08` | `STATUS` | R/W1C | Live status + sticky error flags (see below); write 1 to a bit in [6:4] to clear it; reset=`0x0000_0001` |
 | `0x0C` | `BAUD_DIV` | R/W | baud = clk_freq / BAUD_DIV; default 434 (50 MHz / 115200) |
 | `0x10` | `IRQ_EN` | R/W | bit[0]=TX-empty IRQ en, bit[1]=RX-ready IRQ en; reset=0 |
+| `0x14` | `PARITY_CFG` | R/W | bits[1:0]: `00`=none (8N1), `01`=odd, `10`=even, `11`=reserved; reset=0 |
 
 FIFO depth: 16 bytes TX and RX (Q7 open — not confirmed).
+
+#### STATUS register (`0x08`) — as implemented in `rtl/uart.v`
+
+| Bit | Name | Type | Meaning |
+|---|---|---|---|
+| 0 | `TX_READY` | live | TX FIFO holds < 16 bytes. Does **not** mean the transmitter is idle. A `TX_DATA` write while 0 is silently dropped (no error flag). |
+| 1 | `RX_AVAIL` | live | RX FIFO holds ≥ 1 byte (same condition as `RX_DATA[31]`). |
+| 2 | `TX_BUSY` | live | Transmitter is sending a frame: from FIFO pop until the **start** of the stop bit. Reads 0 during the stop bit, and for up to one bit period after a byte is written to an empty FIFO. |
+| 3 | `RX_BUSY` | live | From the first low sample of a start bit until mid-stop-bit, when the byte enters the RX FIFO. A short glitch sets it briefly with no byte received. |
+| 4 | `FRAME_ERR` | sticky, W1C | A stop bit was sampled as 0. |
+| 5 | `PARITY_ERR` | sticky, W1C | Received parity mismatch (only when `PARITY_CFG` ≠ 0). |
+| 6 | `RX_OVF` | sticky, W1C | A byte arrived while the RX FIFO was full; the new byte is discarded, queued bytes kept. |
+| 31:7 | — | — | Reserved, read as 0. |
+
+Behaviour firmware must account for:
+- **Reads have no side effects.** Mask the bit you test (`STATUS & 0x1`); never compare the whole register.
+- **Clearing (write-1-to-clear):** a write to `STATUS` clears each of bits[6:4] that is 1 in the written value; writing 0 to a bit leaves it set, so `STATUS = 0` clears nothing. The write must enable byte lane 0 (`wstrb[0]`). Bits[3:0] ignore writes. If an error is detected on the same edge as the clear, the error wins and stays set.
+- **Recommended pattern:** `s = STATUS; if (s & 0x70) { handle(s); STATUS = s & 0x70; }` — clears exactly the errors seen, so one arriving between the read and the write is kept.
+- **No per-byte error info:** bytes with frame or parity errors are still placed in the RX FIFO, and `RX_DATA` has no per-byte error flag. Firmware only knows *some* byte since the last clear was bad.
+- **Break (line held low):** the receiver restarts immediately after each frame error and keeps delivering `0x00` bytes with `FRAME_ERR` set until the line returns high.
+- **No "TX FIFO empty" status bit.** `TX_BUSY = 0` does not prove the line is idle. To know transmission has finished (e.g. before changing `BAUD_DIV` or `PARITY_CFG`), use the TX-empty interrupt (`IRQ_EN[0]`) and then wait one more frame time.
+- **Frame timing:** the transmitter adds one extra idle bit after every stop bit, so each byte takes 11 bit periods (12 with parity), ≈ 95 µs at 115200 baud.
+
+#### PARITY_CFG register (`0x14`) — as implemented in `rtl/uart.v`
+
+One setting applies to both TX and RX. Only bits[1:0] are stored; bits[31:2] ignore writes and read as 0. The frame is otherwise fixed at 8 data bits + 1 stop bit (no 7-bit or 2-stop-bit option).
+
+| Value | Mode | Frame |
+|---|---|---|
+| `00` (reset) | None | start · 8 data (LSB first) · stop. `STATUS[5]` can never be set. |
+| `01` | Odd | start · 8 data · parity · stop. Data + parity bit contain an odd number of 1s. |
+| `10` | Even | As odd, but an even number of 1s. |
+| `11` | Reserved | Not rejected by hardware; currently behaves exactly like `10`. Do not rely on this. |
+
+- **Takes effect immediately:** there is no shadow register. Writing it mid-frame can produce one frame with a missing, extra or wrong parity bit and set `FRAME_ERR`/`PARITY_ERR`. Change it only while the UART is idle (TX FIFO drained, `TX_BUSY = 0`, `RX_BUSY = 0`), normally once at boot, then write `0x70` to `STATUS` to clear the error flags.
+- **Both ends must match:** e.g. `PARITY_CFG = 01` against a terminal set to 8N1 gives garbled bytes and sets `PARITY_ERR` and/or `FRAME_ERR`.
+- **Bad bytes are kept:** a byte that fails the parity check is still placed in the RX FIFO; only the sticky `PARITY_ERR` flag records it.
 
 ### 5.2 System Timer (base `0x1001_0000`) — §3.2.2
 
@@ -192,6 +230,8 @@ One shared 64-bit MTIME counter; four independent MTIMECMP registers. Core N's r
 
 MTIMECMP reset value: `0xFFFF_FFFF_FFFF_FFFF` (no spurious IRQ at boot).
 
+Offsets `0x40–0xFF` reserved: read as 0, writes ignored. They do not alias onto the core blocks (the RTL decodes `addr[7:6]`).
+
 ### 5.3 Hardware Spinlocks (base `0x1002_0000`) — §3.2.3
 
 8 locks; `LOCK[n]` at offset `n × 4`.
@@ -199,7 +239,7 @@ MTIMECMP reset value: `0xFFFF_FFFF_FFFF_FFFF` (no spurious IRQ at boot).
 - **Read:** atomically test-and-set — returns 0 (acquired, was free) or 1 (busy)
 - **Write 0:** release; writing 1 has no effect
 
-Offsets `0x20–0xFF` reserved for up to 56 additional locks (Q5 open — 8 locks sufficient?).
+Offsets `0x20–0xFF` reserved for up to 56 additional locks (Q5 open — 8 locks sufficient?). A read there returns 1 (busy) with no side effect and a write is ignored; they do not alias onto `LOCK[0–7]` (the RTL decodes `addr[7:5]`).
 
 ### 5.4 PLIC (base `0x1003_0000`) — §3.2.4
 

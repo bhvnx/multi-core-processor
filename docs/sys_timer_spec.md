@@ -89,7 +89,7 @@ The compare is unsigned 64-bit. No edge detection or status register. The signal
 
 | Bits | Field | Meaning |
 |---|---|---|
-| `[7:6]` | Unused | Always `2'b00` within the 256-byte peripheral window |
+| `[7:6]` | Range check | Must be `2'b00` to reach a register; `0x40`–`0xFF` are reserved (see §4) |
 | `[5:4]` | Core index | Selects `mtimecmp[0]`–`mtimecmp[3]` |
 | `[3:2]` | Register select | `2'b00`=MTIME_LO, `2'b01`=MTIME_HI, `2'b10`=MTIMECMP_LO, `2'b11`=MTIMECMP_HI |
 | `[1:0]` | Byte lane | Ignored; all registers are 32-bit word-aligned |
@@ -121,7 +121,7 @@ Base address: `0x1001_0000`. Core N's block starts at `base + N × 0x10` (`TIMER
 | `0x38` | 3 | `MTIMECMP_LO` | R/W | `0xFFFF_FFFF` | Lower 32 bits of core 3 compare register |
 | `0x3C` | 3 | `MTIMECMP_HI` | R/W | `0xFFFF_FFFF` | Upper 32 bits |
 
-Offsets `0x40`–`0xFF` reserved. Writes to `MTIME_LO` or `MTIME_HI` are silently ignored.
+Offsets `0x40`–`0xFF` are reserved: reads return `0`, writes are ignored, and both are acknowledged in 1 cycle. The RTL decodes `addr[7:6]`, so these offsets do **not** alias onto the four core blocks — without that, a stray write to `0x48` would land in core 0's `MTIMECMP_LO` and move its next timer interrupt. Writes to `MTIME_LO` or `MTIME_HI` are silently ignored.
 
 ---
 
