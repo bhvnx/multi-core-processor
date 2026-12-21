@@ -282,11 +282,11 @@ mem_ready, mem_rdata[31:0]                                   → outputs
 2. Do not de-assert `mem_valid` between cycles.
 
 **Expected observations:**
-- `mem_ready` pulses for exactly one cycle.
-- No second `mem_ready` pulse while `mem_valid` remains high.
-- Lock is test-and-set exactly once (not once per clock).
+- `mem_ready` is never high on two consecutive cycles: the `!mem_ready` guard blocks the cycle straight after an ack.
+- With `mem_valid` held for 8 cycles, `mem_ready` alternates 1,0,1,0… — 4 pulses (the TB checks this count).
+- In real operation PicoRV32 drops `mem_valid` the cycle it sees `mem_ready`, so each transaction gets exactly one pulse (TC-SPL-11).
 
-**Pass criterion:** Single `mem_ready` pulse per transaction regardless of `mem_valid` hold duration.
+**Pass criterion:** No back-to-back `mem_ready`; 4 pulses in 8 held cycles.
 
 ---
 
@@ -327,23 +327,25 @@ mem_ready, mem_rdata[31:0]                                   → outputs
 
 ---
 
-### TC-SPL-16 — Reserved address access does not corrupt state or hang the bus
+### TC-SPL-16 — Reserved offsets do not alias onto real locks or hang the bus
 
 **Spec ref:** §4 "Offsets 0x20–0xFF reserved"
 
-**Purpose:** A bus access to a reserved offset should complete without stalling and not corrupt any Phase-1 lock.
+**Purpose:** Reserved offsets must not alias onto LOCK0–LOCK7 (the RTL decodes `mem_addr[7:5]`), and must never hang the bus.
 
 **Stimulus:**
-1. Acquire LOCK0 and LOCK7; record their state.
-2. Issue a read to offset `0x20` (first reserved offset).
-3. Issue a write of `0` to offset `0x80`.
-4. Read LOCK0 and LOCK7 again.
+1. Acquire LOCK0 and LOCK7; leave LOCK1–LOCK6 free.
+2. Read every reserved word offset `0x20`–`0xFC`.
+3. Write `0` (the release value) to every reserved word offset `0x20`–`0xFC`.
+4. Read LOCK0, LOCK7 and LOCK1–LOCK6.
 
 **Expected observations:**
-- `mem_ready` asserts for the reserved accesses (no bus stall).
-- LOCK0 and LOCK7 remain held (state unchanged).
+- Every reserved read returns `1` (busy) and is acknowledged in 1 cycle.
+- Every reserved write is acknowledged in 1 cycle.
+- LOCK0 and LOCK7 are still held (the writes of `0` released nothing).
+- LOCK1–LOCK6 are still free (the reads took nothing).
 
-**Pass criterion:** Reserved accesses neither hang the bus nor corrupt lock state.
+**Pass criterion:** No aliasing and no hang. This test fails on RTL that decodes only `mem_addr[4:2]`.
 
 ---
 

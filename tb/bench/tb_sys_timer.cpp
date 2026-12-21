@@ -527,11 +527,10 @@ static void tc12_write_latency() {
 static void tc13_double_ack_guard() {
     tc_begin("TC-TMR-13  Double-ack guard: mem_valid held high across cycles");
 
-    // The double-ack guard (!mem_ready) has been removed from the RTL — it was
-    // dead code because PicoRV32 drops mem_valid on the same posedge it sees
-    // mem_ready. Without the guard, mem_ready pulses every cycle while
-    // mem_valid is held high (1 pulse per cycle). This corner case never
-    // occurs in real operation. The check below documents the behaviour.
+    // The RTL guards on (mem_valid && !mem_ready), so with mem_valid held
+    // high mem_ready alternates 1,0,1,0... — 4 pulses in 8 cycles, never two
+    // back-to-back.  PicoRV32 drops mem_valid the cycle it sees mem_ready, so
+    // in real operation each transaction gets exactly 1 pulse (TC-TMR-11).
     reset();
 
     dut->mem_valid = 1;
@@ -546,11 +545,9 @@ static void tc13_double_ack_guard() {
 
     bus_idle(); tick();
 
-    // Without the !mem_ready guard, mem_ready pulses every cycle while mem_valid is held.
-    // 8 held cycles → 8 pulses. Normal single-transaction use produces exactly 1 pulse (TC-TMR-11).
-    check(ready_pulses == 8,
-          "mem_ready pulses every cycle while mem_valid held (got " +
-          std::to_string(ready_pulses) + " — no guard; see TC-TMR-11 for normal use)");
+    check(ready_pulses == 4,
+          "mem_ready alternates while mem_valid held: 4 pulses in 8 cycles (got " +
+          std::to_string(ready_pulses) + ")");
 }
 
 // ---------------------------------------------------------------------------
@@ -639,33 +636,48 @@ static void tc16_simultaneous_irqs() {
 }
 
 // ---------------------------------------------------------------------------
-// TC-TMR-17: Reserved address access — no hang, no state corruption
+// TC-TMR-17: Reserved offsets (0x40-0xFF) do not alias onto the core blocks
+//
+// Every reserved word offset must acknowledge in 1 cycle, read as 0 and
+// ignore writes.  Before the fix addr[7:6] was not decoded, so e.g. a write
+// to 0x48 landed in core 0's MTIMECMP_LO; this test fails on that RTL.
 // ---------------------------------------------------------------------------
 static void tc17_reserved_address() {
-    tc_begin("TC-TMR-17  Reserved address access — no hang, no state corruption");
+    tc_begin("TC-TMR-17  Reserved offsets 0x40-0xFF: no alias onto core blocks");
 
     reset();
-    for (int i = 0; i < 5; i++) tick();
 
-    // Record MTIMECMP[0] before probe
-    uint32_t cmp_before = bus_read(mtimecmp_lo(0));
+    // Program each core's MTIMECMP with a distinct far-future value
+    uint64_t cmp[4];
+    for (int n = 0; n < 4; n++) {
+        cmp[n] = ((uint64_t)(0x80000000u + n) << 32) | (0xC0DE0000u + n);
+        write64(mtimecmp_lo(n), cmp[n]);
+    }
 
-    // Read from reserved offset 0x40
-    int waited = 0;
-    bus_read(0x40, &waited);
-    check(waited <= 2, "Bus read to reserved offset 0x40 did not hang");
+    // Reads: every reserved word reads 0 and acks in 1 cycle
+    bool reads_zero = true, reads_fast = true;
+    for (int off = 0x40; off <= 0xFC; off += 4) {
+        int waited = 0;
+        uint32_t v = bus_read((uint8_t)off, &waited);
+        if (v != 0)      reads_zero = false;
+        if (waited != 1) reads_fast = false;
+    }
+    check(reads_zero, "Every reserved offset 0x40-0xFC reads 0");
+    check(reads_fast, "Every reserved read acknowledged in 1 cycle (no hang)");
 
-    // Write to reserved offset 0x50
-    bus_write(0x50, 0xDEADBEEF);
-    // If we get here, no hang
+    // Writes of 0 to every reserved word — on an aliasing RTL this would
+    // zero every MTIMECMP and fire all four timer IRQs
+    bool writes_fast = true;
+    for (int off = 0x40; off <= 0xFC; off += 4) {
+        if (bus_write((uint8_t)off, 0x0) != 1) writes_fast = false;
+    }
+    check(writes_fast, "Every reserved write acknowledged in 1 cycle (no hang)");
 
-    // Verify MTIMECMP[0] is unchanged
-    uint32_t cmp_after = bus_read(mtimecmp_lo(0));
-    check(cmp_before == cmp_after, "MTIMECMP[0] unchanged after reserved-address access");
-    check(dut->irq_timer == 0x0, "irq_timer still 0 after reserved-address access");
-
-    printf("  NOTE  Bus must respond within 1 cycle; if the design hangs here\n");
-    printf("        the reserved-offset read above would have timed out.\n");
+    bool cmp_kept = true;
+    for (int n = 0; n < 4; n++)
+        if (read64(mtimecmp_lo(n)) != cmp[n]) cmp_kept = false;
+    check(cmp_kept, "All four MTIMECMP values unchanged after write-0 to all reserved offsets");
+    check(dut->irq_timer == 0x0, "irq_timer still 0 after reserved-offset writes");
 }
 
 // ---------------------------------------------------------------------------
