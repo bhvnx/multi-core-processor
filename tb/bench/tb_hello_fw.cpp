@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 #include "Vmulti_core_top.h"
+#include "Vmulti_core_top___024root.h"
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
@@ -133,10 +134,10 @@ static void load_isram_bin(int core, const std::vector<uint32_t> &fw) {
         for (int i = 0; i < n; i++)           m[i] = fw[i];
     };
     switch (core) {
-        case 0: fill(dut->multi_core_top__DOT__isram0__DOT__mem); break;
-        case 1: fill(dut->multi_core_top__DOT__isram1__DOT__mem); break;
-        case 2: fill(dut->multi_core_top__DOT__isram2__DOT__mem); break;
-        case 3: fill(dut->multi_core_top__DOT__isram3__DOT__mem); break;
+        case 0: fill(dut->rootp->multi_core_top__DOT__isram0__DOT__mem); break;
+        case 1: fill(dut->rootp->multi_core_top__DOT__isram1__DOT__mem); break;
+        case 2: fill(dut->rootp->multi_core_top__DOT__isram2__DOT__mem); break;
+        case 3: fill(dut->rootp->multi_core_top__DOT__isram3__DOT__mem); break;
     }
 }
 
