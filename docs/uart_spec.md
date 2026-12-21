@@ -101,7 +101,7 @@ Implementation: a down-counter reloaded from BAUD_DIV on each underflow; the rel
 | `PARITY` | Transmits computed parity bit (skipped if parity=NONE) |
 | `STOP` | Drives TX high for one baud period (stop bit); then returns to IDLE |
 
-The transmitter reads from the TX FIFO at the start of each new frame. It asserts `tx_fifo_empty_irq` (→ IRQ[3]) when the FIFO drains to zero.
+The transmitter reads from the TX FIFO at the start of each new frame. It drives `tx_fifo_empty_irq` (→ IRQ[3]) high whenever the FIFO is empty (see §4.2).
 
 ### 3.3 UART Receiver
 
@@ -172,11 +172,14 @@ Base address: `0x1000_0000`. All registers are 32-bit word-addressed; byte enabl
 
 | Bit | Name | IRQ line | Description |
 |---|---|---|---|
-| 0 | `TX_IRQ_EN` | IRQ[3] | 1 = assert IRQ[3] when TX FIFO becomes empty |
-| 1 | `RX_IRQ_EN` | IRQ[2] | 1 = assert IRQ[2] when RX FIFO receives a byte |
+| 0 | `TX_IRQ_EN` | IRQ[3] | 1 = IRQ[3] is asserted for as long as the TX FIFO is empty |
+| 1 | `RX_IRQ_EN` | IRQ[2] | 1 = IRQ[2] is asserted for as long as the RX FIFO holds data |
 | 31:2 | — | — | Reserved, writes ignored |
 
-Both IRQs are level-sensitive and held until the firmware services the condition (reads RX_DATA / writes TX_DATA).
+Both IRQs are level-sensitive: each follows its FIFO condition, not an event.
+
+- **RX (IRQ[2]):** high while the RX FIFO is non-empty; drops when firmware reads `RX_DATA` until the FIFO is empty.
+- **TX (IRQ[3]):** high while the TX FIFO is empty, so it asserts as soon as `TX_IRQ_EN` is set with nothing queued. Writing `TX_DATA` drops it, and it re-asserts when the FIFO drains again. To stop it when there is nothing more to send, clear `TX_IRQ_EN`.
 
 ---
 
@@ -231,7 +234,7 @@ uint8_t byte = UART_RX_DATA & 0xFF;
 
 1. Enable: `UART_IRQ_EN |= 0x2;`
 2. In IRQ handler (triggered on IRQ[2]): read `RX_DATA` until `STATUS[1]=0`
-3. IRQ clears automatically when FIFO is drained
+3. `irq_rx` de-asserts by itself once the FIFO is empty. It feeds the PLIC rather than the core directly, so the handler must also acknowledge it there; see `plic_spec.md` §7 for the claim/acknowledge steps
 
 ### Baud rate configuration
 

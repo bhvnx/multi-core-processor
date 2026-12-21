@@ -17,7 +17,7 @@ It sits on the peripheral data bus at base address `0x1001_0000`, reached via `a
 - Combinational, level-sensitive IRQ per core — no latching or edge detection
 - 1-cycle bus response; matches the UART/spinlock bus interface
 - `MTIMECMP` reset to `0xFFFF_FFFF_FFFF_FFFF` — no spurious IRQ at boot
-- IRQ outputs feed each core's `IRQ[0]` and PLIC sources 2–5
+- IRQ outputs feed each core's `IRQ[0]` directly; they are not PLIC sources
 
 ---
 
@@ -127,12 +127,14 @@ Offsets `0x40`–`0xFF` reserved. Writes to `MTIME_LO` or `MTIME_HI` are silentl
 
 ## 5. IRQ Routing
 
-| `irq_timer` bit | Core | PicoRV32 IRQ line | PLIC source ID |
-|---|---|---|---|
-| `[0]` | 0 | `IRQ[0]` | 2 (`PLIC_SRC_TIMER0`) |
-| `[1]` | 1 | `IRQ[0]` | 3 (`PLIC_SRC_TIMER1`) |
-| `[2]` | 2 | `IRQ[0]` | 4 (`PLIC_SRC_TIMER2`) |
-| `[3]` | 3 | `IRQ[0]` | 5 (`PLIC_SRC_TIMER3`) |
+| `irq_timer` bit | Core | PicoRV32 IRQ line |
+|---|---|---|
+| `[0]` | 0 | `IRQ[0]` |
+| `[1]` | 1 | `IRQ[0]` |
+| `[2]` | 2 | `IRQ[0]` |
+| `[3]` | 3 | `IRQ[0]` |
+
+Timer IRQs are wired directly to each core and are **not** PLIC sources: they do not appear in the PLIC `PENDING`, `ENABLE` or `CLAIM` registers, and the PLIC cannot mask them. The interrupt stays high until firmware writes a new `MTIMECMP` deadline.
 
 IRQ[0] is the highest-priority external IRQ per the PicoRV32 IRQ assignments (§6 of `spec.md`). IRQ[1] is reserved for the PicoRV32 built-in countdown timer (`ENABLE_IRQ_TIMER`), which is currently disabled.
 

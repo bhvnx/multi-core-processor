@@ -418,7 +418,7 @@ DSRAM, and that each peripheral responds without hanging the bus.
 
 **Setup:** Core 0 program (others spin):
 1. `lui x1, 0x10030` — x1 = PLIC base `0x1003_0000`
-2. `addi x2, x0, 3` — x2 = `0x03` (enable sources 0 and 1)
+2. `addi x2, x0, 3` — x2 = `0x03` (enable mask bits 0 and 1)
 3. `sw x2, 4(x1)` — write ENABLE0 (offset `0x04`)
 4. `lw x3, 4(x1)` — read ENABLE0 back
 5. Store x3 to `PDATA`
@@ -659,7 +659,7 @@ output → PicoRV32 `irq` input, all running through the full address-decoded bu
 
 **Setup:** Core 0 program (others spin):
 1. `lui x1, 0x10030` — PLIC base
-2. `addi x2, x0, 1` — mask = enable source 0 (UART RX)
+2. `addi x2, x0, 2` — mask = enable source 1 (UART RX)
 3. `sw x2, 4(x1)` — write ENABLE0 (`0x1003_0004`)
 4. Write `DONE_C0 = 0xB0` (sentinel: PLIC configured)
 5. Spin.
@@ -672,7 +672,7 @@ output → PicoRV32 `irq` input, all running through the full address-decoded bu
 **Pass criteria:**
 - `DONE_C0` = `0xB0`.
 - After the UART frame completes, `irq_uart_rx` asserts.
-- `core0_irq[2]` asserts simultaneously (source 0 → IRQ[2] per spec §6, UART RX IRQ line).
+- `core0_irq[2]` asserts simultaneously (source 1 → IRQ[2] per spec §6, UART RX IRQ line).
 - `core1_irq[2]`, `core2_irq[2]`, `core3_irq[2]` remain `0` (ENABLE1–ENABLE3 are `0x00`).
 - `trap[3:0]` = `0` throughout.
 
@@ -706,7 +706,7 @@ output → PicoRV32 `irq` input, all running through the full address-decoded bu
 
 **Setup:** Core 2 program (others spin):
 1. `lui x1, 0x10030` — PLIC base
-2. `addi x2, x0, 1` — enable source 0 for core 2 only
+2. `addi x2, x0, 2` — enable source 1 for core 2 only
 3. `sw x2, 0x0C(x1)` — write ENABLE2 (offset `0x0C`)
 4. Write `DONE_C2 = 0xB2`
 5. Spin.
@@ -718,8 +718,8 @@ output → PicoRV32 `irq` input, all running through the full address-decoded bu
 
 **Pass criteria:**
 - `DONE_C2` = `0xB2`.
-- `core2_irq[2]` asserts after the frame completes (source 0 → IRQ[2]; enabled on core 2).
-- `core0_irq[2]`, `core1_irq[2]`, `core3_irq[2]` remain `0` (source 0 not enabled on other cores).
+- `core2_irq[2]` asserts after the frame completes (source 1 → IRQ[2]; enabled on core 2).
+- `core0_irq[2]`, `core1_irq[2]`, `core3_irq[2]` remain `0` (source 1 not enabled on other cores).
 - `trap[3:0]` = `0` throughout.
 
 ---
@@ -727,7 +727,7 @@ output → PicoRV32 `irq` input, all running through the full address-decoded bu
 #### TC-11.3 — PLIC_CLAIM_ACK_CLEARS_IRQ_OBSERVED_FROM_CORE
 
 **Setup:** Core 0 program (others spin):
-1. Enable UART RX source on core 0: `lui x1, 0x10030`; `addi x2, x0, 1`; `sw x2, 4(x1)`.
+1. Enable UART RX source on core 0: `lui x1, 0x10030`; `addi x2, x0, 2`; `sw x2, 4(x1)`.
 2. Poll `core0_irq[2]` indirectly by polling PLIC CLAIM0 until it returns non-zero:
    `poll: lw x3, 0x18(x1)` — read CLAIM0 (offset `0x18`); `beq x3, x0, poll`.
 3. Store x3 to `PDATA` (the claimed source ID).
@@ -745,8 +745,8 @@ output → PicoRV32 `irq` input, all running through the full address-decoded bu
 
 **Pass criteria:**
 - `DONE_C0` = `0xB3`.
-- `PDATA` = `0x0000_0000` (source ID 0 for UART RX).
-- `PDATA+4` = `0x0000_0000` (PENDING[0] cleared after ack with source de-asserted).
+- `PDATA` = `0x0000_0001` (source ID 1 for UART RX).
+- `PDATA+4` = `0x0000_0000` (PENDING[1] cleared after ack with source de-asserted).
 - `core0_irq[2]` observed via DPI is `0` after the CLAIM ack (IRQ cleared end-to-end).
 - `trap[3:0]` = `0` throughout.
 

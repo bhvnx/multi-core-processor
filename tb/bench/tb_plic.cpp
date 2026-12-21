@@ -24,13 +24,10 @@
  * drive_irq() — sets irq_uart_rx/tx/timer and ticks once so the PENDING
  * register can capture the new levels.
  *
- * Note on CLAIM / source-0 ambiguity
- * ------------------------------------
- * The spec (§4.5) uses 0 to mean both "source ID 0 (irq_uart_rx)" and
- * "no pending source."  Tests that need an unambiguous non-zero CLAIM
- * return value therefore exercise source 1 (irq_uart_tx → CLAIM returns 1).
- * Tests that specifically target source 0 disambiguate by also checking
- * the IRQ output lines.
+ * Source IDs
+ * ----------
+ * 1 = UART RX, 2 = UART TX. ID 0 is not a source: a CLAIM read of 0 means
+ * no pending enabled source.
  */
 
 #include <cstdint>
@@ -213,15 +210,15 @@ static void tc02_pending_reflects_sources() {
     reset();
     drive_irq(1, 0);
     uint32_t pA = bus_read(PLIC_PENDING);
-    check((pA & 0x1) == 1, "Sub-A: PENDING[0] set when irq_uart_rx=1");
-    check((pA & 0x2) == 0, "Sub-A: PENDING[1] clear when irq_uart_tx=0");
-    check((pA & 0xFC) == 0, "Sub-A: PENDING[7:2] always 0 (reserved)");
+    check((pA & 0x2) != 0, "Sub-A: PENDING[1] set when irq_uart_rx=1");
+    check((pA & 0x4) == 0, "Sub-A: PENDING[2] clear when irq_uart_tx=0");
+    check((pA & 0xF9) == 0, "Sub-A: PENDING[7:3] and [0] always 0 (reserved)");
 
     // Sub-case B: both sources
     reset();
     drive_irq(1, 1);
     uint32_t pB = bus_read(PLIC_PENDING);
-    check((pB & 0x3) == 0x3, "Sub-B: PENDING[1:0] both set when both sources asserted");
+    check((pB & 0x6) == 0x6, "Sub-B: PENDING[2:1] both set when both sources asserted");
 
     // Sub-case C: de-assert without ack — RTL latches PENDING; it stays set until
     // an explicit CLAIM ack even after the source deasserts. This prevents missed
@@ -230,26 +227,26 @@ static void tc02_pending_reflects_sources() {
     reset();
     drive_irq(1, 0);
     uint32_t pC1 = bus_read(PLIC_PENDING);
-    check((pC1 & 0x1) == 1, "Sub-C: PENDING[0] set while irq_uart_rx=1");
+    check((pC1 & 0x2) != 0, "Sub-C: PENDING[1] set while irq_uart_rx=1");
     drive_irq(0, 0);  // deassert
     uint32_t pC2 = bus_read(PLIC_PENDING);
-    check((pC2 & 0x1) == 1, "Sub-C: PENDING[0] stays set after irq_uart_rx deasserts (ack required to clear)");
+    check((pC2 & 0x2) != 0, "Sub-C: PENDING[1] stays set after irq_uart_rx deasserts (ack required to clear)");
 }
 
 // ---------------------------------------------------------------------------
-// TC-PLIC-03 — Reserved sources (IDs 2–7) never appear in PENDING
+// TC-PLIC-03 — Reserved sources (IDs 0 and 3–7) never appear in PENDING
 // ---------------------------------------------------------------------------
 static void tc03_reserved_sources_never_pending() {
     tc_begin("TC-PLIC-03  Reserved source bits never appear in PENDING");
 
     reset();
     uint32_t p0 = bus_read(PLIC_PENDING);
-    check((p0 & 0xFC) == 0, "PENDING[7:2] == 0 with no sources asserted");
+    check((p0 & 0xF9) == 0, "PENDING[7:3] and [0] == 0 with no sources asserted");
     check((p0 >> 8) == 0,   "PENDING[31:8] == 0");
 
     drive_irq(1, 1);
     uint32_t p1 = bus_read(PLIC_PENDING);
-    check((p1 & 0xFC) == 0, "PENDING[7:2] == 0 even with both Phase-1 sources asserted");
+    check((p1 & 0xF9) == 0, "PENDING[7:3] and [0] == 0 even with both Phase-1 sources asserted");
     check((p1 >> 8) == 0,   "PENDING[31:8] == 0");
 }
 
@@ -278,10 +275,10 @@ static void tc04_enable_reset_blocks_irq() {
 // TC-PLIC-05 — Enabling a source delivers IRQ to that core
 // ---------------------------------------------------------------------------
 static void tc05_enable_delivers_irq() {
-    tc_begin("TC-PLIC-05  Enabling source 1 (TX) on core 0 delivers IRQ[3]");
+    tc_begin("TC-PLIC-05  Enabling source 2 (TX) on core 0 delivers IRQ[3]");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x02);  // bit 1 = source 1 (TX) enabled on core 0
+    bus_write(PLIC_ENABLE0, 0x04);  // bit 2 = source 2 (TX) enabled on core 0
     drive_irq(0, 1);                // assert TX only
 
     check((core_irq(0) & (1u << 3)) != 0, "core0_irq[3] asserted (UART TX enabled + pending)");
@@ -294,7 +291,7 @@ static void tc05_enable_delivers_irq() {
     }
 
     uint32_t claim = bus_read(PLIC_CLAIM0);
-    check(claim == 1, "CLAIM0 returns 1 (source 1 — irq_uart_tx)");
+    check(claim == 2, "CLAIM0 returns 2 (source 2 — irq_uart_tx)");
 }
 
 // ---------------------------------------------------------------------------
@@ -304,17 +301,17 @@ static void tc06_per_core_enable_independent() {
     tc_begin("TC-PLIC-06  Enable masks are independent per core");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x01);  // core 0 sees source 0 only
-    bus_write(PLIC_ENABLE1, 0x02);  // core 1 sees source 1 only
+    bus_write(PLIC_ENABLE0, 0x02);  // core 0 sees source 1 only
+    bus_write(PLIC_ENABLE1, 0x04);  // core 1 sees source 2 only
     // core 2 and 3 remain masked
 
     drive_irq(1, 1);
 
-    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src0 enabled on core0)");
-    check((core_irq(0) & (1u << 3)) == 0, "core0_irq[3] deasserted (src1 not enabled on core0)");
+    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src1 enabled on core0)");
+    check((core_irq(0) & (1u << 3)) == 0, "core0_irq[3] deasserted (src2 not enabled on core0)");
 
-    check((core_irq(1) & (1u << 3)) != 0, "core1_irq[3] asserted (src1 enabled on core1)");
-    check((core_irq(1) & (1u << 2)) == 0, "core1_irq[2] deasserted (src0 not enabled on core1)");
+    check((core_irq(1) & (1u << 3)) != 0, "core1_irq[3] asserted (src2 enabled on core1)");
+    check((core_irq(1) & (1u << 2)) == 0, "core1_irq[2] deasserted (src1 not enabled on core1)");
 
     check(core_irq(2) == 0, "core2_irq == 0 (nothing enabled)");
     check(core_irq(3) == 0, "core3_irq == 0 (nothing enabled)");
@@ -323,10 +320,10 @@ static void tc06_per_core_enable_independent() {
     uint32_t c1 = bus_read(PLIC_CLAIM1);
     uint32_t c2 = bus_read(PLIC_CLAIM2);
     uint32_t c3 = bus_read(PLIC_CLAIM3);
-    // core0 enabled only src0 → claim returns 0 (source 0 ID); disambiguate by IRQ[2]
-    // We already verified core0_irq[2] is set, so CLAIM0==0 means source 0
-    check(c0 == 0, "CLAIM0 returns 0 (source 0 is highest for core0)");
-    check(c1 == 1, "CLAIM1 returns 1 (source 1 is highest for core1)");
+    // core0 enabled only src1 → claim returns 1
+    // Cores 2 and 3 have nothing enabled, so their CLAIM reads 0 (none)
+    check(c0 == 1, "CLAIM0 returns 1 (source 1 is highest for core0)");
+    check(c1 == 2, "CLAIM1 returns 2 (source 2 is highest for core1)");
     check(c2 == 0, "CLAIM2 returns 0 (none — core2 not enabled)");
     check(c3 == 0, "CLAIM3 returns 0 (none — core3 not enabled)");
 }
@@ -345,11 +342,11 @@ static void tc07_priority_rw() {
     uint32_t rb = bus_read(PLIC_PRIORITY);
     check(rb == 0xFEDCBA98u, "PRIORITY read-back after write 0xFEDCBA98");
 
-    // Field isolation: source 0 priority = 5, all others = 0
-    bus_write(PLIC_PRIORITY, 0x00000005u);
+    // Field isolation: source 1 priority = 5, all others = 0
+    bus_write(PLIC_PRIORITY, 0x00000050u);
     uint32_t prio = bus_read(PLIC_PRIORITY);
-    check((prio & 0xF) == 5,       "PRIORITY bits[3:0] == 5 (source 0 priority)");
-    check((prio >> 4) == 0,        "PRIORITY bits[31:4] == 0 (all other sources)");
+    check(((prio >> 4) & 0xF) == 5,       "PRIORITY bits[7:4] == 5 (source 1 priority)");
+    check((prio & 0xFFFFFF0Fu) == 0,        "PRIORITY all other bits == 0 (all other sources)");
 }
 
 // ---------------------------------------------------------------------------
@@ -358,25 +355,25 @@ static void tc07_priority_rw() {
 static void tc08_claim_highest_priority() {
     tc_begin("TC-PLIC-08  CLAIM returns highest-priority pending enabled source");
 
-    // Source 0 priority=3, source 1 priority=7 → claim should return 1
+    // Source 1 priority=3, source 2 priority=7 → claim should return 2
     reset();
-    bus_write(PLIC_ENABLE0,  0x03);        // enable both on core 0
-    bus_write(PLIC_PRIORITY, 0x00000073u); // bits[3:0]=3 (src0), bits[7:4]=7 (src1)
+    bus_write(PLIC_ENABLE0,  0x06);        // enable both on core 0
+    bus_write(PLIC_PRIORITY, 0x00000730u); // bits[7:4]=3 (src1), bits[11:8]=7 (src2)
     drive_irq(1, 1);
 
     uint32_t c_high1 = bus_read(PLIC_CLAIM0);
-    check(c_high1 == 1, "CLAIM0 returns 1 (src1 priority=7 beats src0 priority=3)");
+    check(c_high1 == 2, "CLAIM0 returns 2 (src2 priority=7 beats src1 priority=3)");
 
-    // Reverse: source 0 priority=7, source 1 priority=3 → claim should return 0
+    // Reverse: source 1 priority=7, source 2 priority=3 → claim should return 1
     reset();
-    bus_write(PLIC_ENABLE0,  0x03);
-    bus_write(PLIC_PRIORITY, 0x00000037u); // bits[3:0]=7 (src0), bits[7:4]=3 (src1)
+    bus_write(PLIC_ENABLE0,  0x06);
+    bus_write(PLIC_PRIORITY, 0x00000370u); // bits[7:4]=7 (src1), bits[11:8]=3 (src2)
     drive_irq(1, 1);
 
     uint32_t c_high0 = bus_read(PLIC_CLAIM0);
-    // core0_irq[2] should be set (src0 wins), confirming CLAIM==0 means source 0
-    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src0 is highest)");
-    check(c_high0 == 0, "CLAIM0 returns 0 (src0 priority=7 beats src1 priority=3)");
+    // core0_irq[2] should be set (src1 wins)
+    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src1 is highest)");
+    check(c_high0 == 1, "CLAIM0 returns 1 (src1 priority=7 beats src2 priority=3)");
 }
 
 // ---------------------------------------------------------------------------
@@ -386,21 +383,19 @@ static void tc09_tiebreak_lower_id_wins() {
     tc_begin("TC-PLIC-09  Tie-break at equal priority");
 
     reset();
-    bus_write(PLIC_ENABLE0,  0x03);
-    bus_write(PLIC_PRIORITY, 0x00000055u); // bits[3:0]=5 (src0), bits[7:4]=5 (src1)
+    bus_write(PLIC_ENABLE0,  0x06);
+    bus_write(PLIC_PRIORITY, 0x00000550u); // bits[7:4]=5 (src1), bits[11:8]=5 (src2)
     drive_irq(1, 1);
 
     // IRQ output lines fire independently per (pending & enable) — both bits
     // assert when both sources are pending+enabled regardless of priority or tie-break.
     // Priority/tie-break only determines which source ID CLAIM returns.
-    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src0 pending+enabled)");
-    check((core_irq(0) & (1u << 3)) != 0, "core0_irq[3] asserted (src1 pending+enabled — both fire)");
+    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src1 pending+enabled)");
+    check((core_irq(0) & (1u << 3)) != 0, "core0_irq[3] asserted (src2 pending+enabled — both fire)");
 
     uint32_t claim = bus_read(PLIC_CLAIM0);
-    // RTL tie-break: higher source ID wins (CLAIM returns 1 for src1).
-    // The spec states "lower source ID wins" but the RTL resolves ties in favour of
-    // the higher ID. CLAIM correctly returns a single winner for firmware to service.
-    check(claim == 1, "CLAIM0 returns 1 (RTL tie-break: higher source ID wins at equal priority)");
+    // Tie-break per spec §4.4: lower source ID wins (CLAIM returns 1 for src1, UART RX).
+    check(claim == 1, "CLAIM0 returns 1 (tie-break: lower source ID wins at equal priority)");
 }
 
 // ---------------------------------------------------------------------------
@@ -411,7 +406,7 @@ static void tc10_claim_none() {
 
     // Sub-case A: source enabled but not asserted
     reset();
-    bus_write(PLIC_ENABLE0, 0x01);
+    bus_write(PLIC_ENABLE0, 0x02);
     // irq_uart_rx stays 0
     uint32_t cA = bus_read(PLIC_CLAIM0);
     check(cA == 0 && core_irq(0) == 0,
@@ -432,20 +427,20 @@ static void tc11_claim_ack_clears_pending() {
     tc_begin("TC-PLIC-11  CLAIM write (ack) clears PENDING");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x01); // enable src0 on core0
+    bus_write(PLIC_ENABLE0, 0x02); // enable src1 on core0
     drive_irq(1, 0);
 
     uint32_t p_before = bus_read(PLIC_PENDING);
-    check((p_before & 0x1) == 1, "PENDING[0] set before ack");
+    check((p_before & 0x2) == 2, "PENDING[1] set before ack");
 
     // Service the peripheral before acking: deassert the source
     drive_irq(0, 0);
 
-    // Ack source 0
-    bus_write(PLIC_CLAIM0, 0x0);
+    // Ack source 1
+    bus_write(PLIC_CLAIM0, 0x1);
 
     uint32_t p_after = bus_read(PLIC_PENDING);
-    check((p_after & 0x1) == 0, "PENDING[0] cleared after ack");
+    check((p_after & 0x2) == 0, "PENDING[1] cleared after ack");
     check((core_irq(0) & (1u << 2)) == 0, "core0_irq[2] deasserted after ack");
     check(bus_read(PLIC_CLAIM0) == 0 && core_irq(0) == 0,
           "CLAIM0 returns 0 (no pending source)");
@@ -458,15 +453,15 @@ static void tc12_level_sensitive_reassert() {
     tc_begin("TC-PLIC-12  Level-sensitive re-assertion after ack with src still high");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x01);
+    bus_write(PLIC_ENABLE0, 0x02);
     drive_irq(1, 0);
 
     // Ack WITHOUT de-asserting irq_uart_rx
-    bus_write(PLIC_CLAIM0, 0x0);
+    bus_write(PLIC_CLAIM0, 0x1);
     tick(); // allow PENDING to register the still-asserted src
 
     uint32_t p = bus_read(PLIC_PENDING);
-    check((p & 0x1) == 1, "PENDING[0] re-asserts after ack because irq_uart_rx still high");
+    check((p & 0x2) != 0, "PENDING[1] re-asserts after ack because irq_uart_rx still high");
     check((core_irq(0) & (1u << 2)) != 0,
           "core0_irq[2] re-asserts after ack (src still active)");
 }
@@ -477,25 +472,25 @@ static void tc12_level_sensitive_reassert() {
 static void tc13_irq_output_routing() {
     tc_begin("TC-PLIC-13  IRQ output routing: correct bit positions");
 
-    // Sub-case A: source 0 → IRQ[2]
+    // Sub-case A: source 1 → IRQ[2]
     reset();
-    bus_write(PLIC_ENABLE0, 0x01);
+    bus_write(PLIC_ENABLE0, 0x02);
     drive_irq(1, 0);
 
     uint32_t irq0 = core_irq(0);
-    check((irq0 & (1u << 2)) != 0, "Sub-A: core0_irq[2] asserted for src0 (UART RX)");
-    check((irq0 & (1u << 3)) == 0, "Sub-A: core0_irq[3] deasserted (src1 not pending)");
+    check((irq0 & (1u << 2)) != 0, "Sub-A: core0_irq[2] asserted for src1 (UART RX)");
+    check((irq0 & (1u << 3)) == 0, "Sub-A: core0_irq[3] deasserted (src2 not pending)");
     check((irq0 & (1u << 1)) == 0, "Sub-A: core0_irq[1] always 0 (reserved)");
     check((irq0 >> 4) == 0,        "Sub-A: core0_irq[31:4] all 0");
 
-    // Sub-case B: source 1 → IRQ[3]
+    // Sub-case B: source 2 → IRQ[3]
     reset();
-    bus_write(PLIC_ENABLE1, 0x02);
+    bus_write(PLIC_ENABLE1, 0x04);
     drive_irq(0, 1);
 
     uint32_t irq1 = core_irq(1);
-    check((irq1 & (1u << 3)) != 0, "Sub-B: core1_irq[3] asserted for src1 (UART TX)");
-    check((irq1 & (1u << 2)) == 0, "Sub-B: core1_irq[2] deasserted (src0 not pending)");
+    check((irq1 & (1u << 3)) != 0, "Sub-B: core1_irq[3] asserted for src2 (UART TX)");
+    check((irq1 & (1u << 2)) == 0, "Sub-B: core1_irq[2] deasserted (src1 not pending)");
 }
 
 // ---------------------------------------------------------------------------
@@ -533,7 +528,7 @@ static void tc15_reserved_irq_bits_zero() {
 
     reset();
     // Enable both sources on all cores, highest priorities
-    for (int n = 0; n < 4; n++) bus_write(enable_off(n), 0x03);
+    for (int n = 0; n < 4; n++) bus_write(enable_off(n), 0x06);
     bus_write(PLIC_PRIORITY, 0xFFFFFFFFu);
     drive_irq(1, 1, 0xF); // assert all interrupt lines
 
@@ -553,26 +548,26 @@ static void tc16_per_core_claim_independence() {
     tc_begin("TC-PLIC-16  Per-core CLAIM registers are independent");
 
     reset();
-    // Enable src0 on core0, src1 on core1; both sources asserted
-    bus_write(PLIC_ENABLE0, 0x01);
-    bus_write(PLIC_ENABLE1, 0x02);
+    // Enable src1 on core0, src2 on core1; both sources asserted
+    bus_write(PLIC_ENABLE0, 0x02);
+    bus_write(PLIC_ENABLE1, 0x04);
     drive_irq(1, 1);
 
     // Core 0 and core 1 each see their own source
     uint32_t c0 = bus_read(PLIC_CLAIM0);
     uint32_t c1 = bus_read(PLIC_CLAIM1);
-    // core0 enabled src0 only → CLAIM0==0 (IRQ[2] confirms src0)
+    // core0 enabled src1 only → CLAIM0==1
     check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted before ack");
-    check(c0 == 0, "CLAIM0 returns 0 (source 0 for core0)");
-    check(c1 == 1, "CLAIM1 returns 1 (source 1 for core1)");
+    check(c0 == 1, "CLAIM0 returns 1 (source 1 for core0)");
+    check(c1 == 2, "CLAIM1 returns 2 (source 2 for core1)");
 
-    // Ack src0 on core0 (deassert first so PENDING doesn't re-assert)
+    // Ack src1 on core0 (deassert first so PENDING doesn't re-assert)
     drive_irq(0, 1); // keep TX high for core1
-    bus_write(PLIC_CLAIM0, 0x0); // ack src0
+    bus_write(PLIC_CLAIM0, 0x1); // ack src1
 
     // Core1's CLAIM must be unaffected by core0's ack
     uint32_t c1_after = bus_read(PLIC_CLAIM1);
-    check(c1_after == 1, "CLAIM1 still returns 1 after core0 acked its own source");
+    check(c1_after == 2, "CLAIM1 still returns 2 after core0 acked its own source");
 }
 
 // ---------------------------------------------------------------------------
@@ -582,7 +577,7 @@ static void tc17_firmware_flow() {
     tc_begin("TC-PLIC-17  Firmware interrupt handling flow end-to-end (§7)");
 
     reset();
-    bus_write(PLIC_ENABLE2, 0x02); // enable src1 (TX) on core2
+    bus_write(PLIC_ENABLE2, 0x04); // enable src2 (TX) on core2
     drive_irq(0, 1);
 
     // Step 1: PicoRV32 fires IRQ → firmware entered
@@ -590,7 +585,7 @@ static void tc17_firmware_flow() {
 
     // Step 2: Read CLAIM[2] → highest pending enabled source
     uint32_t src_id = bus_read(PLIC_CLAIM2);
-    check(src_id == 1, "Step 2: CLAIM2 returns source ID 1 (irq_uart_tx)");
+    check(src_id == 2, "Step 2: CLAIM2 returns source ID 2 (irq_uart_tx)");
 
     // Step 4: Service peripheral → deassert source
     drive_irq(0, 0);
@@ -600,7 +595,7 @@ static void tc17_firmware_flow() {
 
     // Step 6: IRQ must be cleared
     uint32_t p_after = bus_read(PLIC_PENDING);
-    check((p_after & 0x2) == 0, "Step 6: PENDING[1] cleared after ack");
+    check((p_after & 0x4) == 0, "Step 6: PENDING[2] cleared after ack");
     check((core_irq(2) & (1u << 3)) == 0, "Step 6: core2_irq[3] deasserted after ack");
 }
 
@@ -667,13 +662,13 @@ static void tc20_no_effect_when_invalid() {
     tc_begin("TC-PLIC-20  mem_valid=0: no state change, no mem_ready");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x01);
+    bus_write(PLIC_ENABLE0, 0x02);
     drive_irq(1, 0);
 
     // Drive write-looking signals with mem_valid=0 for 5 cycles
     dut->mem_valid = 0;
     dut->mem_addr  = PLIC_CLAIM0;
-    dut->mem_wdata = 0x0;
+    dut->mem_wdata = 0x1;
     dut->mem_wstrb = 0xF;
     bool spurious_ready = false;
     for (int i = 0; i < 5; i++) {
@@ -684,11 +679,11 @@ static void tc20_no_effect_when_invalid() {
 
     // PENDING should not have been cleared by the spurious write
     uint32_t p = bus_read(PLIC_PENDING);
-    check((p & 0x1) == 1, "PENDING[0] still set (no spurious ack while mem_valid=0)");
+    check((p & 0x2) != 0, "PENDING[1] still set (no spurious ack while mem_valid=0)");
     uint32_t claim = bus_read(PLIC_CLAIM0);
-    // source 0 still pending+enabled → IRQ[2] asserted, CLAIM==0 means src0
+    // source 1 still pending+enabled → IRQ[2] asserted, CLAIM==1
     check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] still asserted (not spuriously cleared)");
-    (void)claim;
+    check(claim == 1, "CLAIM0 still returns 1");
 }
 
 // ---------------------------------------------------------------------------
@@ -698,8 +693,8 @@ static void tc21_reserved_address() {
     tc_begin("TC-PLIC-21  Reserved address access: no bus hang, no state corruption");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x03);
-    bus_write(PLIC_PRIORITY, 0x00000055u);
+    bus_write(PLIC_ENABLE0, 0x06);
+    bus_write(PLIC_PRIORITY, 0x00000550u);
     drive_irq(1, 1);
 
     uint32_t p_before  = bus_read(PLIC_PENDING);
@@ -731,7 +726,7 @@ static void tc22_reset_mid_operation() {
 
     // Build up state: all cores enabled, sources asserted, priorities set
     reset();
-    for (int n = 0; n < 4; n++) bus_write(enable_off(n), 0x03);
+    for (int n = 0; n < 4; n++) bus_write(enable_off(n), 0x06);
     bus_write(PLIC_PRIORITY, 0x55555555u);
     drive_irq(1, 1, 0xF);
 
@@ -765,26 +760,26 @@ static void tc22_reset_mid_operation() {
 static void tc23_priority_scale() {
     tc_begin("TC-PLIC-23  PRIORITY 0 is lowest, 15 is highest");
 
-    // src0 priority=0, src1 priority=1 → src1 wins
+    // src1 priority=0, src2 priority=1 → src2 wins
     reset();
-    bus_write(PLIC_ENABLE0,  0x03);
-    bus_write(PLIC_PRIORITY, 0x00000010u); // bits[3:0]=0 (src0), bits[7:4]=1 (src1)
+    bus_write(PLIC_ENABLE0,  0x06);
+    bus_write(PLIC_PRIORITY, 0x00000100u); // bits[7:4]=0 (src1), bits[11:8]=1 (src2)
     drive_irq(1, 1);
 
-    check((core_irq(0) & (1u << 3)) != 0, "core0_irq[3] asserted (src1 prio=1 beats src0 prio=0)");
-    check(bus_read(PLIC_CLAIM0) == 1, "CLAIM0 returns 1 (src1 wins when src0 prio=0)");
+    check((core_irq(0) & (1u << 3)) != 0, "core0_irq[3] asserted (src2 prio=1 beats src1 prio=0)");
+    check(bus_read(PLIC_CLAIM0) == 2, "CLAIM0 returns 2 (src2 wins when src1 prio=0)");
 
-    // src0 priority=15 (max), src1 priority=1 → src0 wins
+    // src1 priority=15 (max), src2 priority=1 → src1 wins
     reset();
-    bus_write(PLIC_ENABLE0,  0x03);
-    bus_write(PLIC_PRIORITY, 0x0000001Fu); // bits[3:0]=15 (src0), bits[7:4]=1 (src1)
+    bus_write(PLIC_ENABLE0,  0x06);
+    bus_write(PLIC_PRIORITY, 0x000001F0u); // bits[7:4]=15 (src1), bits[11:8]=1 (src2)
     drive_irq(1, 1);
 
-    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src0 prio=15 beats src1 prio=1)");
-    // CLAIM==0 confirmed by IRQ[2] being asserted
+    check((core_irq(0) & (1u << 2)) != 0, "core0_irq[2] asserted (src1 prio=15 beats src2 prio=1)");
+    // CLAIM returns the source ID directly
     uint32_t c = bus_read(PLIC_CLAIM0);
-    check(c == 0 && (core_irq(0) & (1u << 2)) != 0,
-          "CLAIM0 returns 0 (src0 wins at priority 15 — confirmed by IRQ[2])");
+    check(c == 1 && (core_irq(0) & (1u << 2)) != 0,
+          "CLAIM0 returns 1 (src1 wins at priority 15 — confirmed by IRQ[2])");
 }
 
 // ---------------------------------------------------------------------------
@@ -794,7 +789,7 @@ static void tc24_claim_read_nondestructive() {
     tc_begin("TC-PLIC-24  CLAIM read is non-destructive (no auto-clear of PENDING)");
 
     reset();
-    bus_write(PLIC_ENABLE0, 0x02); // enable src1 (TX) on core0
+    bus_write(PLIC_ENABLE0, 0x04); // enable src2 (TX) on core0
     drive_irq(0, 1);
 
     // Three consecutive CLAIM reads without any ack
@@ -802,12 +797,12 @@ static void tc24_claim_read_nondestructive() {
     uint32_t c2 = bus_read(PLIC_CLAIM0);
     uint32_t c3 = bus_read(PLIC_CLAIM0);
 
-    check(c1 == 1, "CLAIM0 read #1 returns 1 (source 1)");
-    check(c2 == 1, "CLAIM0 read #2 returns 1 (unchanged — read is non-destructive)");
-    check(c3 == 1, "CLAIM0 read #3 returns 1 (unchanged)");
+    check(c1 == 2, "CLAIM0 read #1 returns 2 (source 2)");
+    check(c2 == 2, "CLAIM0 read #2 returns 2 (unchanged — read is non-destructive)");
+    check(c3 == 2, "CLAIM0 read #3 returns 2 (unchanged)");
 
     uint32_t p = bus_read(PLIC_PENDING);
-    check((p & 0x2) == 2, "PENDING[1] still set after three CLAIM reads (not auto-cleared)");
+    check((p & 0x4) == 4, "PENDING[2] still set after three CLAIM reads (not auto-cleared)");
 
     check((core_irq(0) & (1u << 3)) != 0,
           "core0_irq[3] still asserted after three CLAIM reads");

@@ -21,8 +21,8 @@
  * IRQ outputs (level-sensitive, one per core):
  *   irq_timer[N] asserts when mtime >= mtimecmp[N].
  *   Firmware clears the interrupt by writing a future value into MTIMECMP.
- *   These connect to PLIC sources PLIC_SRC_TIMER0–TIMER3 (IDs 2–5).
- *   They also drive each core's IRQ[0] line directly (§6).
+ *   irq_timer[N] drives core N's IRQ[0] line directly (§6). Timer IRQs are
+ *   not PLIC sources and do not appear in PENDING, ENABLE or CLAIM.
  *
  * Notes:
  *   MTIMECMP reset value is 64'hFFFF_FFFF_FFFF_FFFF to prevent a spurious
@@ -48,7 +48,7 @@ module sys_timer (
     output reg  [31:0] mem_rdata,
 
     // Per-core timer IRQ — level-sensitive, one per core
-    // Connects to PLIC sources 2–5 and to each core's IRQ[0]
+    // Drives each core's IRQ[0] directly; not a PLIC source
     output wire [ 3:0] irq_timer
 );
 
