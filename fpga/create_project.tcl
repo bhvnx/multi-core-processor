@@ -36,6 +36,23 @@ add_files -norecurse [list fpga/top_zybo.v]
 set_property file_type {Verilog} [get_files rtl/picorv32.v]
 
 # ---------------------------------------------------------------------------
+# Optional instruction SRAM image ($readmemh format, one 32-bit word per line)
+#   Batch : vivado -mode batch -source fpga/create_project.tcl -tclargs <file>
+#   GUI   : set isram_init <file>; source fpga/create_project.tcl
+# Without it the instruction SRAMs are left empty.
+# ---------------------------------------------------------------------------
+if {[llength $argv] > 0} { set isram_init [lindex $argv 0] }
+if {[info exists isram_init] && $isram_init ne ""} {
+    set isram_path [file normalize $isram_init]
+    if {![file exists $isram_path]} {
+        error "Instruction SRAM image not found: $isram_path"
+    }
+    add_files -norecurse [list $isram_path]
+    set_property file_type {Memory File} [get_files $isram_path]
+    set_property generic "ISRAM_INIT_FILE=\"$isram_path\"" [current_fileset]
+}
+
+# ---------------------------------------------------------------------------
 # Constraints
 # ---------------------------------------------------------------------------
 add_files -fileset constrs_1 -norecurse fpga/zybo_z7.xdc
