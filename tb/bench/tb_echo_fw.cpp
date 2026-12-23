@@ -10,7 +10,7 @@
  *
  * Since the main loop only transmits what the handler buffered, a correct
  * echo proves the whole path: UART RX -> PLIC -> IRQ[2] -> _irq_entry ->
- * irq_dispatch -> handler -> retirq.
+ * irq_handler -> UART RX hook -> retirq.
  *
  * Usage:
  *   ./echo_fw_sim <firmware.bin>

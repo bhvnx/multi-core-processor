@@ -63,6 +63,7 @@ For detailed component specs, register maps, and open design questions see [docs
 | Spinlocks | `rtl/spinlock.v` | 8 atomic test-and-set locks, base `0x1002_0000` |
 | PLIC | `rtl/plic.v` | Per-core IRQ enable/mask + claim, base `0x1003_0000` |
 | Top level | `rtl/multi_core_top.v` | Wires all modules together |
+| JTAG loader | `rtl/axi_loader.v` | AXI4-Lite slave behind the Zynq PS: lets XSDB write the SRAMs and release the cores, so programs load without a new bitstream — see [docs/jtag_loader.md](docs/jtag_loader.md) |
 
 ---
 

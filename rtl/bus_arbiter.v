@@ -117,13 +117,15 @@ module bus_arbiter (
     reg [1:0] rr_grant;
     reg       rr_found;
     integer   i;
+    reg [1:0] rr_idx;   // 2-bit so the +i wrap is explicit in every simulator
 
     always @* begin
         rr_grant = next_grant;
         rr_found = 1'b0;
         for (i = 1; i <= 4; i = i + 1) begin
-            if (!rr_found && core_valid[next_grant + i[1:0]]) begin
-                rr_grant = next_grant + i[1:0];
+            rr_idx = next_grant + i[1:0];
+            if (!rr_found && core_valid[rr_idx]) begin
+                rr_grant = rr_idx;
                 rr_found = 1'b1;
             end
         end

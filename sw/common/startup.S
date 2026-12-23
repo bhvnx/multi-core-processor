@@ -1,121 +1,39 @@
 /*
- * startup.S — Reset handler for PicoRV32 RV32IM multi-core
+ * startup.S — Reset and interrupt entry for PicoRV32 RV32IM multi-core
  *
- * Executed by all 4 cores from address 0x0 (ISRAM word 0).
+ * Memory layout (see linker.ld):
+ *   0x00  reset vector  (PROGADDR_RESET)
+ *   0x10  IRQ vector    (PROGADDR_IRQ)
  *
- * Actions:
- *   1. Set stack pointer per core ID read from 0xFFFF_FFFC.
- *      Core N gets the top of its 4 KB ISRAM quarter:
- *        Core 0 → sp = 0x1000  (top of first  4 KB)
- *        Core 1 → sp = 0x2000
- *        Core 2 → sp = 0x3000
- *        Core 3 → sp = 0x4000
- *   2. Core 0 copies .data from ISRAM LMA to DSRAM VMA.
- *   3. Core 0 zeroes .bss in DSRAM.
+ * Boot protocol (HW/FW spec 3.4), identical image on all four cores:
+ *   1. Every core reads its ID from 0xFFFF_FFFC and sets
+ *        sp = (id + 1) * 0x1000   (stacks live in DSRAM 0x0000-0x3FFF).
+ *   2. Cores 1-3 spin on their launch flag at 0x4000 + id*4 (DSRAM).
+ *   3. Core 0 zeroes .bss, then writes 1 to flags 1..3 and runs.
  *   4. All cores call main().
- *   5. main() should not return; spin on trap if it does.
+ * The loader clears the flags before releasing reset, so a re-run never sees
+ * a stale "go".  .data/.rodata are not copied: the loader writes them.
  *
- * Vector layout (PicoRV32 PROGADDR_RESET = 0x00, PROGADDR_IRQ = 0x10):
- *   0x00  j _reset       reset vector
- *   0x10  j _irq_entry   interrupt vector
- * The reset code itself lives after the vector at 0x10, so it cannot
- * run straight through into the interrupt vector.
+ * Interrupts: all IRQs are masked at reset.  A program enables them with
+ * irq_set_mask() (hal/irq.h); the handler below saves the caller-saved
+ * registers, calls irq_handler(pending_mask) and returns with retirq.
  */
+
+#define LAUNCH_FLAGS    0x4000
+
+/* PicoRV32 custom instructions (opcode custom0 = 0x0B, funct7 selects op) */
+#define getq(rd, qs)    .insn r 0x0B, 4, 0, rd, qs, x0
+#define retirq          .insn r 0x0B, 0, 2, x0, x0, x0
 
     .section .text.start
     .global _start
     .type   _start, @function
+    .option norvc
 
 _start:
-    j       _reset                  /* 0x00: reset vector */
+    j       _reset                      /* 0x00 */
 
-    .org    0x10
-_irq_vector:
-    j       _irq_entry              /* 0x10: interrupt vector */
-
-_reset:
-    /* ------------------------------------------------------------------ */
-    /* 1. Set stack pointer from Core ID register (0xFFFF_FFFC)            */
-    /*    sp = (core_id + 1) * 0x1000                                      */
-    /* ------------------------------------------------------------------ */
-    li      t0, 0xFFFFFFFC          /* Core ID register address */
-    lw      t1, 0(t0)               /* t1 = core_id (0-3) */
-    addi    t1, t1, 1               /* t1 = core_id + 1 */
-    li      t2, 0x1000              /* 4 KB per core */
-    mul     sp, t1, t2              /* sp = (core_id+1) * 0x1000 */
-
-    /* ------------------------------------------------------------------ */
-    /* 2 & 3. Only Core 0 initialises .data and .bss                      */
-    /* Other cores wait until Core 0 sets the init_done flag in DSRAM.    */
-    /* ------------------------------------------------------------------ */
-    li      t0, 0xFFFFFFFC
-    lw      t1, 0(t0)               /* re-read core_id */
-    bnez    t1, .wait_init          /* non-zero cores wait */
-
-    /* Core 0: copy .data from LMA → VMA */
-    la      a0, _data_load          /* LMA (source in ISRAM after .text) */
-    la      a1, _data_start         /* VMA start (DSRAM) */
-    la      a2, _data_end           /* VMA end */
-.copy_data:
-    bge     a1, a2, .zero_bss
-    lw      t0, 0(a0)
-    sw      t0, 0(a1)
-    addi    a0, a0, 4
-    addi    a1, a1, 4
-    j       .copy_data
-
-    /* Core 0: zero .bss */
-.zero_bss:
-    la      a0, _bss_start
-    la      a1, _bss_end
-.zero_loop:
-    bge     a0, a1, .signal_done
-    sw      zero, 0(a0)
-    addi    a0, a0, 4
-    j       .zero_loop
-
-    /* Core 0: write init_done flag at _bss_end (first word after bss) */
-.signal_done:
-    la      t0, _init_done_flag
-    li      t1, 1
-    sw      t1, 0(t0)
-    j       .call_main
-
-    /* Non-zero cores: spin until Core 0 writes the flag */
-.wait_init:
-    la      t0, _init_done_flag
-.spin:
-    lw      t1, 0(t0)
-    beqz    t1, .spin
-
-.call_main:
-    /* Clear all registers before entering C */
-    li      ra, 0
-    li      a0, 0
-    li      a1, 0
-    li      a2, 0
-    li      a3, 0
-    li      a4, 0
-    li      a5, 0
-    call    main
-
-    /* main() returned — spin forever */
-.hang:
-    j       .hang
-
-    .size _start, . - _start
-
-    /* ------------------------------------------------------------------ */
-    /* Interrupt entry                                                     */
-    /*                                                                     */
-    /* PicoRV32 does not save any registers on an IRQ. On entry:           */
-    /*   q0 = return address, q1 = bitmask of pending IRQs                 */
-    /* Interrupts stay blocked until retirq. Only caller-saved registers   */
-    /* are stacked; the C dispatcher preserves the callee-saved ones.      */
-    /* ------------------------------------------------------------------ */
-    .text
-    .global _irq_entry
-    .type   _irq_entry, @function
+    .balign 16                          /* 0x10 — IRQ vector */
 _irq_entry:
     addi    sp, sp, -64
     sw      ra,  0(sp)
@@ -135,8 +53,8 @@ _irq_entry:
     sw      t5, 56(sp)
     sw      t6, 60(sp)
 
-    .insn r 0x0b, 0, 0, a0, x1, x0  /* getq a0, q1 : pending IRQ bitmask */
-    call    irq_dispatch            /* void irq_dispatch(uint32_t pending) */
+    getq(a0, x1)                        /* a0 = q1 = pending IRQ bitmask */
+    call    irq_handler
 
     lw      ra,  0(sp)
     lw      t0,  4(sp)
@@ -155,14 +73,60 @@ _irq_entry:
     lw      t5, 56(sp)
     lw      t6, 60(sp)
     addi    sp, sp, 64
+    retirq                              /* resume at q0 */
 
-    .insn r 0x0b, 0, 2, x0, x0, x0  /* retirq : return to q0, re-enable IRQs */
-    .size _irq_entry, . - _irq_entry
+_reset:
+    .option push
+    .option norelax
+    la      gp, __global_pointer$
+    .option pop
 
-    /* ------------------------------------------------------------------ */
-    /* Synchronisation flag in .bss (zeroed by Core 0 bss-clear, then set */
-    /* ------------------------------------------------------------------ */
-    .section .bss
-    .align  2
-_init_done_flag:
-    .word   0
+    /* sp = (core_id + 1) * 0x1000 */
+    li      t0, 0xFFFFFFFC
+    lw      s0, 0(t0)                   /* s0 = core_id */
+    addi    t1, s0, 1
+    li      t2, 0x1000
+    mul     sp, t1, t2
+
+    bnez    s0, .wait_launch
+
+    /* Core 0: zero .bss, then release the other cores */
+    la      a0, _bss_start
+    la      a1, _bss_end
+.zero_bss:
+    bgeu    a0, a1, .launch
+    sw      zero, 0(a0)
+    addi    a0, a0, 4
+    j       .zero_bss
+
+.launch:
+    li      t0, LAUNCH_FLAGS
+    li      t1, 1
+    sw      t1, 4(t0)
+    sw      t1, 8(t0)
+    sw      t1, 12(t0)
+    j       .call_main
+
+    /* Cores 1-3: wait for flag[id] */
+.wait_launch:
+    slli    t0, s0, 2
+    li      t1, LAUNCH_FLAGS
+    add     t0, t0, t1
+.spin:
+    lw      t1, 0(t0)
+    beqz    t1, .spin
+
+.call_main:
+    li      ra, 0
+    li      a0, 0
+    li      a1, 0
+    li      a2, 0
+    li      a3, 0
+    li      a4, 0
+    li      a5, 0
+    call    main
+
+.hang:
+    j       .hang
+
+    .size _start, . - _start

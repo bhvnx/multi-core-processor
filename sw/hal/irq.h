@@ -1,42 +1,44 @@
 #ifndef HAL_IRQ_H
 #define HAL_IRQ_H
 
-#include "../common/memory_map.h"
+#include <stdint.h>
 
 /*
- * PicoRV32 interrupt control. The core has its own mask register, set with
- * the custom maskirq instruction: a 1 bit MASKS that IRQ. All IRQs are
- * masked after reset, so firmware must enable the ones it handles.
+ * PicoRV32 interrupt control.  The core has 32 IRQ lines; a 1 bit in the mask
+ * DISABLES that line.  All lines are masked at reset.
+ *
+ * Line assignment is in the HW/FW interface spec (section 3.3): IRQ[0] is the
+ * per-core timer match; the UART lines come through the PLIC.
+ *
+ * Define void irq_handler(uint32_t pending) in your program; startup.S calls
+ * it with the bitmask of lines that fired.  The default (in libc.c) masks
+ * everything so an unexpected interrupt cannot hang the core.
  */
 
-/* Write the IRQ mask (1 = masked). Returns the previous mask. */
+/* maskirq: write new mask, return the previous one. */
 static inline uint32_t irq_set_mask(uint32_t mask) {
     uint32_t old;
-    __asm__ volatile (".insn r 0x0b, 0, 3, %0, %1, x0" : "=r"(old) : "r"(mask));
+    __asm__ volatile (".insn r 0x0B, 0, 3, %0, %1, x0"
+                      : "=r"(old) : "r"(mask) : "memory");
     return old;
 }
 
-/* Enable exactly the IRQs in 'bits' (bit N = IRQ[N]); mask all others. */
-static inline void irq_enable_only(uint32_t bits) {
-    irq_set_mask(~bits);
-}
+static inline void irq_enable_line(unsigned n)  { irq_set_mask(irq_set_mask(~0u) & ~(1u << n)); }
+static inline void irq_disable_line(unsigned n) { irq_set_mask(irq_set_mask(~0u) |  (1u << n)); }
 
-static inline void irq_disable_all(void) {
-    irq_set_mask(0xFFFFFFFFu);
-}
-
-/* Called from _irq_entry with the bitmask of pending IRQs. */
-void irq_dispatch(uint32_t pending);
+void irq_handler(uint32_t pending);
 
 /*
- * Per-source handlers. Defaults are empty weak stubs; define a function with
- * the same name in application code to override one.
+ * Optional per-source dispatcher (sw/common/irq.c). Add ../../common/irq.c to
+ * SRCS to get an irq_handler() that routes IRQ[0] (timer) and the PLIC
+ * sources (UART RX/TX) to the hooks below; define any of them in your program
+ * to override the empty weak default.
  *
- * A handler must service its device (e.g. drain the UART RX FIFO) before
+ * A hook must service its device (e.g. drain the UART RX FIFO) before
  * returning, so the level-sensitive line drops. It must NOT ack the PLIC:
- * irq_dispatch() reads CLAIM, calls the handler for that source ID, then
- * writes the ID back to CLAIM. The timer handler (IRQ[0], not a PLIC source)
- * clears its own condition, e.g. by moving MTIMECMP.
+ * the dispatcher reads CLAIM, calls the hook for that source ID, then writes
+ * the ID back to CLAIM. The timer hook (IRQ[0], not a PLIC source) clears its
+ * own condition, e.g. by moving MTIMECMP.
  */
 void irq_timer_handler(void);
 void irq_uart_rx_handler(void);

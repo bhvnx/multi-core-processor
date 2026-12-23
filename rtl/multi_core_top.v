@@ -33,7 +33,18 @@ module multi_core_top #(
 
     // UART serial lines
     output wire       uart_tx,
-    input  wire       uart_rx
+    input  wire       uart_rx,
+
+    // Load/debug port to all SRAMs (driven by axi_loader; tie low otherwise).
+    // Use only while the cores are held in reset.
+    //   ld_addr[16]    = 0 : instruction SRAM, core = ld_addr[15:14], 16 KB each
+    //   ld_addr[16]    = 1 : shared data SRAM, byte offset = ld_addr[15:0]
+    // A read returns data the cycle after ld_en.
+    input  wire        ld_en,
+    input  wire [ 3:0] ld_we,
+    input  wire [16:0] ld_addr,
+    input  wire [31:0] ld_wdata,
+    output wire [31:0] ld_rdata
 );
 
     // =========================================================================
@@ -248,6 +259,24 @@ module multi_core_top #(
     );
 
     // =========================================================================
+    // Load/debug port read-back mux (select is registered to match the
+    // SRAMs' 1-cycle read latency)
+    // =========================================================================
+
+    wire [31:0] ld_isram_rdata [0:3];
+    wire [31:0] ld_dsram_rdata;
+    reg  [ 2:0] ld_sel_q;
+
+    always @(posedge clk)
+        if (ld_en) ld_sel_q <= {ld_addr[16], ld_addr[15:14]};
+
+    assign ld_rdata = ld_sel_q[2]   ? ld_dsram_rdata :
+                      ld_sel_q[1:0] == 2'd0 ? ld_isram_rdata[0] :
+                      ld_sel_q[1:0] == 2'd1 ? ld_isram_rdata[1] :
+                      ld_sel_q[1:0] == 2'd2 ? ld_isram_rdata[2] :
+                                              ld_isram_rdata[3];
+
+    // =========================================================================
     // Private instruction SRAMs — one per core
     // =========================================================================
 
@@ -258,7 +287,12 @@ module multi_core_top #(
         .mem_addr  (core_mem_addr [0]),
         .mem_wdata (core_mem_wdata[0]),
         .mem_wstrb (core_mem_wstrb[0]),
-        .mem_rdata (isram_rdata  [0])
+        .mem_rdata (isram_rdata  [0]),
+        .b_en      (ld_en && !ld_addr[16] && ld_addr[15:14] == 2'd0),
+        .b_we      (ld_we),
+        .b_addr    ({16'b0, ld_addr[15:0]}),
+        .b_wdata   (ld_wdata),
+        .b_rdata   (ld_isram_rdata[0])
     );
 
     sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram1 (
@@ -268,7 +302,12 @@ module multi_core_top #(
         .mem_addr  (core_mem_addr [1]),
         .mem_wdata (core_mem_wdata[1]),
         .mem_wstrb (core_mem_wstrb[1]),
-        .mem_rdata (isram_rdata  [1])
+        .mem_rdata (isram_rdata  [1]),
+        .b_en      (ld_en && !ld_addr[16] && ld_addr[15:14] == 2'd1),
+        .b_we      (ld_we),
+        .b_addr    ({16'b0, ld_addr[15:0]}),
+        .b_wdata   (ld_wdata),
+        .b_rdata   (ld_isram_rdata[1])
     );
 
     sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram2 (
@@ -278,7 +317,12 @@ module multi_core_top #(
         .mem_addr  (core_mem_addr [2]),
         .mem_wdata (core_mem_wdata[2]),
         .mem_wstrb (core_mem_wstrb[2]),
-        .mem_rdata (isram_rdata  [2])
+        .mem_rdata (isram_rdata  [2]),
+        .b_en      (ld_en && !ld_addr[16] && ld_addr[15:14] == 2'd2),
+        .b_we      (ld_we),
+        .b_addr    ({16'b0, ld_addr[15:0]}),
+        .b_wdata   (ld_wdata),
+        .b_rdata   (ld_isram_rdata[2])
     );
 
     sram #(.SRAM_AWIDTH(ISRAM_AWIDTH), .INIT_FILE(ISRAM_INIT_FILE)) isram3 (
@@ -288,7 +332,12 @@ module multi_core_top #(
         .mem_addr  (core_mem_addr [3]),
         .mem_wdata (core_mem_wdata[3]),
         .mem_wstrb (core_mem_wstrb[3]),
-        .mem_rdata (isram_rdata  [3])
+        .mem_rdata (isram_rdata  [3]),
+        .b_en      (ld_en && !ld_addr[16] && ld_addr[15:14] == 2'd3),
+        .b_we      (ld_we),
+        .b_addr    ({16'b0, ld_addr[15:0]}),
+        .b_wdata   (ld_wdata),
+        .b_rdata   (ld_isram_rdata[3])
     );
 
     // =========================================================================
@@ -388,7 +437,12 @@ module multi_core_top #(
         .mem_addr  (arb_addr),
         .mem_wdata (arb_wdata),
         .mem_wstrb (arb_wstrb),
-        .mem_rdata (dsram_rdata)
+        .mem_rdata (dsram_rdata),
+        .b_en      (ld_en && ld_addr[16]),
+        .b_we      (ld_we),
+        .b_addr    ({16'b0, ld_addr[15:0]}),
+        .b_wdata   (ld_wdata),
+        .b_rdata   (ld_dsram_rdata)
     );
 
     // =========================================================================

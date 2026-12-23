@@ -1,70 +1,67 @@
 /*
  * linker.ld — Bare-metal linker script for PicoRV32 RV32IM multi-core
  *
- * Memory layout:
- *   ISRAM  0x00000000  16 KB per core (private instruction SRAM)
- *   DSRAM  0x00000000  64 KB shared data SRAM (data bus, via arbiter)
+ * The cores are Harvard: instruction fetches (mem_instr = 1) go to a private
+ * 16 KB ISRAM per core, everything else goes to the shared 64 KB DSRAM or to
+ * peripherals.  Code cannot be read as data, so:
  *
- * PicoRV32 routes mem_instr=1 fetches to private ISRAM, mem_instr=0
- * data accesses to the shared bus. Text lives in ISRAM; data/bss/stack
- * live in DSRAM. The linker script places both at their respective bases
- * since the two address spaces are physically separate.
+ *   ISRAM  0x00000000  .text only (identical image loaded into all 4 cores)
+ *   DSRAM  0x00000000  0x0000-0x3FFF  per-core stacks, 4 KB each (startup.S)
+ *                      0x4000-0x400F  core launch flags (HW/FW spec 3.4)
+ *                      0x4010-...     .data (incl. .rodata), then .bss
  *
- * Stack: each core uses a fixed 4 KB region at the top of its ISRAM
- * quarter. startup.S sets sp from the CORE_ID register (0xFFFF_FFFC).
- * Stack is NOT in this script — startup.S sets sp explicitly.
+ * .rodata and .data are not copied at boot.  The JTAG loader (sw/tools/load.tcl)
+ * writes the DSRAM image (<app>.dmem.bin) straight to 0x4010 while the cores
+ * are held in reset.  Consequently initialised data and constants only exist
+ * when the program is loaded that way; an ISRAM-only image (ISRAM_INIT_FILE)
+ * is limited to programs with no .rodata/.data.
  */
 
 ENTRY(_start)
 
 MEMORY {
     ISRAM (rx)  : ORIGIN = 0x00000000, LENGTH = 16K
-    /* The first 16 KB of DSRAM holds the four 4 KB per-core stacks */
-    DSRAM (rwx) : ORIGIN = 0x00004000, LENGTH = 48K
+    DSRAM (rwx) : ORIGIN = 0x00004010, LENGTH = 64K - 0x4010
 }
 
 SECTIONS {
     /* ------------------------------------------------------------------ */
-    /* Code — goes to ISRAM via instruction bus                            */
+    /* Code — ISRAM.  Reset vector at 0x00, IRQ vector at 0x10 (startup.S) */
     /* ------------------------------------------------------------------ */
     .text : {
-        KEEP(*(.text.start))   /* startup.S _start must be at word 0 */
+        KEEP(*(.text.start))
         *(.text .text.*)
-        *(.rodata .rodata.*)
     } > ISRAM
 
-    _text_end = .;
-
     /* ------------------------------------------------------------------ */
-    /* Initialised data — LMA in ISRAM (load), VMA in DSRAM (run)         */
-    /* startup.S copies _data_load .. _data_end to DSRAM before main()    */
+    /* Constants and initialised data — DSRAM, image written by the loader */
     /* ------------------------------------------------------------------ */
-    .data : AT(_text_end) {
-        _data_start = .;
-        *(.data .data.*)
-        *(.sdata .sdata.*)
-        _data_end = .;
+    .data : {
+        *(.rodata .rodata.* .srodata .srodata.*)
+        *(.data .data.* .sdata .sdata.*)
+        . = ALIGN(4);
     } > DSRAM
 
-    _data_load = LOADADDR(.data);
+    /* gp-relative addressing window (startup.S loads gp with this) */
+    __global_pointer$ = ADDR(.data) + 0x800;
 
     /* ------------------------------------------------------------------ */
-    /* Zero-initialised data — in DSRAM, zeroed by startup.S              */
+    /* Zero-initialised data — DSRAM, zeroed by core 0 in startup.S        */
     /* ------------------------------------------------------------------ */
-    .bss : {
+    .bss (NOLOAD) : {
+        . = ALIGN(4);
         _bss_start = .;
-        *(.bss .bss.*)
         *(.sbss .sbss.*)
+        *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(4);
         _bss_end = .;
     } > DSRAM
 
-    /* ------------------------------------------------------------------ */
-    /* Discard everything the C library might pull in                      */
-    /* ------------------------------------------------------------------ */
     /DISCARD/ : {
         *(.comment)
         *(.note*)
         *(.eh_frame*)
+        *(.riscv.attributes)
     }
 }

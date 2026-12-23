@@ -20,7 +20,7 @@ static volatile unsigned rx_head;   /* written by the handler */
 static volatile unsigned rx_tail;   /* written by main */
 
 /* Drain the FIFO completely: the UART line stays high while it has data.
- * irq_dispatch() acks the PLIC after this returns. */
+ * the dispatcher in irq.c acks the PLIC after this returns. */
 void irq_uart_rx_handler(void) {
     uint8_t c;
     while (uart_rx_pop(&c)) {
@@ -38,7 +38,7 @@ int main(void) {
 
     plic_enable(0, PLIC_SRC_UART_RX);
     uart_rx_irq_enable();
-    irq_enable_only(1u << IRQ_UART_RX);
+    irq_enable_line(IRQ_UART_RX);
 
     uart_putc('>');
 

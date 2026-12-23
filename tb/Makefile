@@ -10,6 +10,9 @@
 #   make plic               — build and run plic
 #   make intg               — build and run integration testbench (Groups 1-6)
 #   make periph             — build and run peripheral routing testbench (Group 7)
+#   make loader            — JTAG-loader flow with a real program (Icarus Verilog)
+#                            make loader [LOADER_IMEM=<x.mem>] [LOADER_DMEM=<x.dmem.mem>]
+#                            (build the program first: make -C ../sw/apps/hello)
 #   make all                — build and run all blocks
 #   make build              — build bus_arbiter only
 #   make build_sram         — build sram only
@@ -269,6 +272,30 @@ HELLO_EXE   = $(HELLO_OBJ)/V$(INTG_TOP)
 HELLO_VCD   = hello_fw.vcd
 HELLO_BIN   = ../sw/apps/hello/hello.bin
 
+# -----------------------------------------------------------------------
+# axi_loader + multi_core_top: the same load/run sequence sw/tools/load.tcl
+# performs over JTAG, driven as AXI4-Lite, checked against the UART output.
+# Needs images from `make` in the application directory (bin2mem output).
+# -----------------------------------------------------------------------
+LOADER_IMEM ?= ../sw/apps/hello/hello.mem
+LOADER_DMEM ?=
+LOADER_SRCS  = $(TB_DIR)/bench/tb_axi_loader.v \
+               $(RTL_DIR)/axi_loader.v $(RTL_DIR)/multi_core_top.v \
+               $(RTL_DIR)/picorv32.v $(RTL_DIR)/bus_arbiter.v \
+               $(RTL_DIR)/addr_decoder.v $(RTL_DIR)/sram.v $(RTL_DIR)/uart.v \
+               $(RTL_DIR)/sys_timer.v $(RTL_DIR)/spinlock.v $(RTL_DIR)/plic.v
+LOADER_EXE   = tb_axi_loader.vvp
+
+build_loader: $(LOADER_EXE)
+
+$(LOADER_EXE): $(LOADER_SRCS)
+	$(IVERILOG) -g2012 -I $(RTL_DIR) -o $(LOADER_EXE) $(LOADER_SRCS)
+
+run_loader: $(LOADER_EXE)
+	$(VVP) $(LOADER_EXE) +imem=$(LOADER_IMEM) $(if $(LOADER_DMEM),+dmem=$(LOADER_DMEM))
+
+loader: build_loader run_loader
+
 build_hello: $(HELLO_EXE)
 
 $(HELLO_EXE): $(INTG_SRCS) $(HELLO_TB)
@@ -335,9 +362,9 @@ wave_echo:
 	$(GTKWAVE) $(ECHO_VCD) &
 
 .PHONY: all build build_sram build_intg build_periph build_uart build_sys_timer build_spinlock build_plic \
-        build_hello build_echo run_echo echo_fw wave_echo \
-        run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic run_hello \
-        sram intg periph uart uart_icarus sys_timer spinlock plic hello \
+        build_hello build_loader build_echo run_echo echo_fw wave_echo \
+        run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic run_hello run_loader \
+        sram intg periph uart uart_icarus sys_timer spinlock plic hello loader \
         wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic wave_hello clean
 
 # Default target: bus_arbiter
@@ -411,4 +438,5 @@ clean:
 	       $(SPL_OBJ) $(SPL_VCD) \
 	       $(PLIC_OBJ) $(PLIC_VCD) \
 	       $(HELLO_OBJ) $(HELLO_VCD) \
-	       $(ECHO_OBJ) $(ECHO_VCD)
+	       $(ECHO_OBJ) $(ECHO_VCD) \
+	       $(LOADER_EXE)

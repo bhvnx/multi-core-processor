@@ -1,8 +1,9 @@
 /*
  * irq.c — C side of the interrupt path (spec: docs/plic_spec.md §7).
  *
- * _irq_entry (startup.S) saves registers and calls irq_dispatch() with the
- * core's pending-IRQ bitmask.
+ * _irq_entry (startup.S) saves registers and calls irq_handler() with the
+ * core's pending-IRQ bitmask. This file provides a strong irq_handler() that
+ * overrides the mask-everything default in libc.c.
  *
  *   IRQ[0]  timer: wired straight from sys_timer, not a PLIC source, so it
  *           is dispatched from the bitmask and has no claim/ack.
@@ -28,7 +29,7 @@ __attribute__((weak)) void irq_uart_tx_handler(void) {}
 
 #define PLIC_IRQ_MASK ((1u << IRQ_UART_RX) | (1u << IRQ_UART_TX))
 
-void irq_dispatch(uint32_t pending) {
+void irq_handler(uint32_t pending) {
     if (pending & (1u << IRQ_TIMER))
         irq_timer_handler();
 
