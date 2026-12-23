@@ -296,6 +296,37 @@ run_loader: $(LOADER_EXE)
 
 loader: build_loader run_loader
 
+# Stage S of tb/test_plans/jtag_loader_test_plan.md (Groups 10-14).
+# Firmware images: hello.mem is committed; uart_echo and jl_data are built here
+# (PYTHON3 only converts .bin to .mem; run from WSL or any shell with python3).
+PYTHON3     ?= python3
+FW_DIR       = ../sw/apps
+LOADEXT_SRCS = $(TB_DIR)/bench/tb_axi_loader_ext.v $(filter-out $(TB_DIR)/bench/tb_axi_loader.v,$(LOADER_SRCS))
+LOADEXT_EXE  = tb_axi_loader_ext.vvp
+
+# Firmware is built in a scratch copy of sw/ (build_fw/), so the tracked images
+# (hello.mem ...) and the apps' own build outputs are left alone.
+FW_BUILD     = build_fw
+FW_APPS      = $(FW_BUILD)/sw/apps
+loader_fw:
+	rm -rf $(FW_BUILD) && mkdir -p $(FW_BUILD)
+	cp -r ../sw $(FW_BUILD)/sw
+	for a in hello uart_echo jl_data; do \
+	    $(MAKE) -C $(FW_APPS)/$$a clean PYTHON=$(PYTHON3) && \
+	    $(MAKE) -C $(FW_APPS)/$$a PYTHON=$(PYTHON3) || exit 1; done
+	$(PYTHON3) ../sw/common/bin2mem.py $(FW_APPS)/jl_data/jl_data.dmem.bin $(FW_APPS)/jl_data/jl_data.dmem.mem
+
+build_loader_ext: $(LOADEXT_EXE)
+
+$(LOADEXT_EXE): $(LOADEXT_SRCS)
+	$(IVERILOG) -g2012 -I $(RTL_DIR) -o $(LOADEXT_EXE) $(LOADEXT_SRCS)
+
+run_loader_ext: $(LOADEXT_EXE)
+	$(VVP) $(LOADEXT_EXE) +hello=$(FW_APPS)/hello/hello.mem +echo=$(FW_APPS)/uart_echo/uart_echo.mem \
+	    +data=$(FW_APPS)/jl_data/jl_data.mem +datad=$(FW_APPS)/jl_data/jl_data.dmem.mem
+
+loader_ext: loader_fw build_loader_ext run_loader_ext
+
 build_hello: $(HELLO_EXE)
 
 $(HELLO_EXE): $(INTG_SRCS) $(HELLO_TB)
@@ -362,7 +393,7 @@ wave_echo:
 	$(GTKWAVE) $(ECHO_VCD) &
 
 .PHONY: all build build_sram build_intg build_periph build_uart build_sys_timer build_spinlock build_plic \
-        build_hello build_loader build_echo run_echo echo_fw wave_echo \
+        build_hello build_loader loader_fw build_loader_ext run_loader_ext loader_ext build_echo run_echo echo_fw wave_echo \
         run run_sram run_intg run_periph run_uart run_sys_timer run_spinlock run_plic run_hello run_loader \
         sram intg periph uart uart_icarus sys_timer spinlock plic hello loader \
         wave wave_sram wave_intg wave_periph wave_uart wave_sys_timer wave_spinlock wave_plic wave_hello clean
@@ -439,4 +470,4 @@ clean:
 	       $(PLIC_OBJ) $(PLIC_VCD) \
 	       $(HELLO_OBJ) $(HELLO_VCD) \
 	       $(ECHO_OBJ) $(ECHO_VCD) \
-	       $(LOADER_EXE)
+	       $(LOADER_EXE) $(LOADEXT_EXE)

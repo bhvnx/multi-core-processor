@@ -47,3 +47,6 @@ Thumbs.db
 # Build outputs
 vivado_build/
 fpga/out/
+
+# Loader testbench scratch firmware build
+tb/build_fw/
