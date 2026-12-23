@@ -7,10 +7,13 @@
 #   vivado -mode batch -source fpga/create_project.tcl
 #   -- or --
 #   source fpga/create_project.tcl   (from Vivado Tcl console)
+#
+# For an unattended build that also exports the XSA, bitstream and ps7_init
+# for the JTAG loader, use fpga/build.tcl instead.
 # ============================================================================
 
 set project_name "multi_core_top"
-set project_dir  "./vivado_project"
+if {![info exists project_dir]} { set project_dir "./vivado_project" }
 set part         "xc7z020clg400-1"
 
 # Create project
@@ -53,6 +56,11 @@ if {[info exists isram_init] && $isram_init ne ""} {
 }
 
 # ---------------------------------------------------------------------------
+# Zynq PS block design (JTAG access path to the SRAMs / core reset)
+# ---------------------------------------------------------------------------
+source [file join [file dirname [info script]] create_bd.tcl]
+
+# ---------------------------------------------------------------------------
 # Constraints
 # ---------------------------------------------------------------------------
 add_files -fileset constrs_1 -norecurse fpga/zybo_z7.xdc
@@ -88,6 +96,6 @@ set_property strategy "Performance_ExplorePostRoutePhysOpt" [get_runs impl_1]
 # wait_on_run impl_1
 
 # ---------------------------------------------------------------------------
-# Open GUI
+# Open GUI (fpga/build.tcl sets skip_gui for unattended builds)
 # ---------------------------------------------------------------------------
-start_gui
+if {![info exists skip_gui]} { start_gui }

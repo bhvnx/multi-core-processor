@@ -43,3 +43,7 @@ vivado_project/
 *~
 Thumbs.db
 .DS_Store
+
+# Build outputs
+vivado_build/
+fpga/out/
