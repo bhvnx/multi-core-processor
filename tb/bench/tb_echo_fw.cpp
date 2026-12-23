@@ -1,7 +1,7 @@
 /*
  * tb_echo_fw.cpp — Interrupt-driven UART RX firmware testbench
  *
- * TC-9.1  UART_RX_IRQ_ECHO
+ * TC-9.4  UART_RX_IRQ_ECHO
  *
  * Loads uart_echo.bin into all 4 ISRAMs and releases reset. Core 0 arms the
  * UART RX interrupt and prints '>'. The testbench then drives 8N1 frames
@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 #include "Vmulti_core_top.h"
+#include "Vmulti_core_top___024root.h"
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
@@ -135,10 +136,10 @@ static void load_isram_bin(const std::vector<uint32_t> &fw) {
         for (int i = 0; i < ISRAM_DEPTH; i++) m[i] = 0x0000006Fu;   // jal x0,0
         for (int i = 0; i < n; i++)           m[i] = fw[i];
     };
-    fill(dut->multi_core_top__DOT__isram0__DOT__mem);
-    fill(dut->multi_core_top__DOT__isram1__DOT__mem);
-    fill(dut->multi_core_top__DOT__isram2__DOT__mem);
-    fill(dut->multi_core_top__DOT__isram3__DOT__mem);
+    fill(dut->rootp->multi_core_top__DOT__isram0__DOT__mem);
+    fill(dut->rootp->multi_core_top__DOT__isram1__DOT__mem);
+    fill(dut->rootp->multi_core_top__DOT__isram2__DOT__mem);
+    fill(dut->rootp->multi_core_top__DOT__isram3__DOT__mem);
 }
 
 static void do_reset(int cycles = 4) {
@@ -149,11 +150,11 @@ static void do_reset(int cycles = 4) {
 }
 
 // ---------------------------------------------------------------------------
-// TC-9.1: UART_RX_IRQ_ECHO
+// TC-9.4: UART_RX_IRQ_ECHO
 // ---------------------------------------------------------------------------
 static void tc9_1(const std::vector<uint32_t> &fw) {
-    tc_begin("TC-9.1");
-    printf("\n--- TC-9.1: UART_RX_IRQ_ECHO ---\n");
+    tc_begin("TC-9.4");
+    printf("\n--- TC-9.4: UART_RX_IRQ_ECHO ---\n");
     printf("  Firmware: %zu words (%zu bytes)\n", fw.size(), fw.size() * 4);
 
     load_isram_bin(fw);

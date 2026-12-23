@@ -32,9 +32,11 @@ void irq_dispatch(uint32_t pending);
  * Per-source handlers. Defaults are empty weak stubs; define a function with
  * the same name in application code to override one.
  *
- * A handler must clear its source before returning. The PLIC lines are
- * level-sensitive and PicoRV32 latches them, so a handler can be entered
- * once more after it returns; it must tolerate finding nothing to do.
+ * A handler must service its device (e.g. drain the UART RX FIFO) before
+ * returning, so the level-sensitive line drops. It must NOT ack the PLIC:
+ * irq_dispatch() reads CLAIM, calls the handler for that source ID, then
+ * writes the ID back to CLAIM. The timer handler (IRQ[0], not a PLIC source)
+ * clears its own condition, e.g. by moving MTIMECMP.
  */
 void irq_timer_handler(void);
 void irq_uart_rx_handler(void);

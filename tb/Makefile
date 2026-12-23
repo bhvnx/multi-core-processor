@@ -298,7 +298,7 @@ wave_hello:
 	$(GTKWAVE) $(HELLO_VCD) &
 
 # -----------------------------------------------------------------------
-# uart_echo firmware simulation (TC-9.1, interrupt-driven UART RX)
+# uart_echo firmware simulation (TC-9.4, interrupt-driven UART RX)
 # -----------------------------------------------------------------------
 ECHO_TB     = $(TB_DIR)/bench/tb_echo_fw.cpp
 ECHO_OBJ    = obj_dir_echo
@@ -322,6 +322,7 @@ $(ECHO_EXE): $(INTG_SRCS) $(ECHO_TB)
 	    -Wno-BLKSEQ \
 	    -Wno-CASEINCOMPLETE \
 	    -Wno-CASEX \
+	    -Wno-GENUNNAMED \
 	    $(INTG_SRCS) $(ECHO_TB)
 	$(MAKE) -C $(ECHO_OBJ) -f V$(INTG_TOP).mk V$(INTG_TOP)
 

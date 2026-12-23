@@ -19,8 +19,8 @@ static volatile uint8_t  rx_buf[RX_BUF_SIZE];
 static volatile unsigned rx_head;   /* written by the handler */
 static volatile unsigned rx_tail;   /* written by main */
 
-/* Drain first, then ack: the UART line stays high while the FIFO has data,
- * and the PLIC would just latch it again. Finding the FIFO empty is fine. */
+/* Drain the FIFO completely: the UART line stays high while it has data.
+ * irq_dispatch() acks the PLIC after this returns. */
 void irq_uart_rx_handler(void) {
     uint8_t c;
     while (uart_rx_pop(&c)) {
@@ -30,7 +30,6 @@ void irq_uart_rx_handler(void) {
             rx_head = next;
         }
     }
-    plic_ack(core_id(), PLIC_SRC_UART_RX);
 }
 
 int main(void) {
