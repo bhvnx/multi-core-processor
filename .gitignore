@@ -46,4 +46,9 @@ Thumbs.db
 
 # Build outputs
 vivado_build/
-fpga/out/
+fpga/out/*
+
+# ...except the JTAG loader inputs, which are committed (refreshed by
+# fpga/post_bitstream.tcl after every bitstream build)
+!fpga/out/multi_core_top.bit
+!fpga/out/ps7_init.tcl
