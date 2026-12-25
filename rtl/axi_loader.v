@@ -83,6 +83,11 @@ module axi_loader #(
 
     wire [2:0] reg_idx  = addr_q[4:2];
 
+    // Register block: only 0x20000-0x2001F.  Bits [16:5] must be zero, or the
+    // 8-word block would repeat every 32 bytes across 0x20000-0x3FFFF.
+    wire wr_reg = (s_axi_awaddr[19:17] == 3'b001) && (s_axi_awaddr[16:5] == 12'b0);
+    wire rd_reg = (addr_q[19:17]       == 3'b001) && (addr_q[16:5]       == 12'b0);
+
     reg [31:0] reg_rdata;
     always @* begin
         case (reg_idx)
@@ -131,7 +136,7 @@ module axi_loader #(
                         ld_we    <= s_axi_wstrb;
                         ld_addr  <= s_axi_awaddr[16:0];
                         ld_wdata <= s_axi_wdata;
-                    end else if (s_axi_awaddr[19:17] == 3'b001 &&
+                    end else if (wr_reg &&
                                  s_axi_awaddr[4:2] == 3'd1 && s_axi_wstrb[0]) begin
                         run <= s_axi_wdata[0];
                     end
@@ -163,7 +168,7 @@ module axi_loader #(
             S_RD_WAIT: begin
                 if (addr_q[19:17] == 3'b000)
                     s_axi_rdata <= ld_rdata;
-                else if (addr_q[19:17] == 3'b001)
+                else if (rd_reg)
                     s_axi_rdata <= reg_rdata;
                 else
                     s_axi_rdata <= 32'b0;
