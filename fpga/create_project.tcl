@@ -84,6 +84,12 @@ set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY none \
 # ---------------------------------------------------------------------------
 set_property strategy "Performance_ExplorePostRoutePhysOpt" [get_runs impl_1]
 
+# After every bitstream build (GUI or batch), copy the bitstream and
+# ps7_init.tcl into fpga/out/, where sw/tools/load.tcl looks for them
+set_property STEPS.WRITE_BITSTREAM.TCL.POST \
+    [file normalize [file join [file dirname [info script]] post_bitstream.tcl]] \
+    [get_runs impl_1]
+
 # ---------------------------------------------------------------------------
 # Optional: launch synthesis now (comment out to open GUI first)
 # ---------------------------------------------------------------------------

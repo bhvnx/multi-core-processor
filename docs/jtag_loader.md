@@ -29,6 +29,11 @@ vivado -mode batch -source fpga/build.tcl
 Produces `fpga/out/multi_core_top.{xsa,bit}` and `fpga/out/ps7_init.tcl`.
 Hand `fpga/out/` to the firmware engineer. Rebuild only when the RTL changes.
 
+Bitstreams built from the Vivado GUI land there too: `create_project.tcl`
+registers `fpga/post_bitstream.tcl` as the impl_1 `write_bitstream` post-hook,
+which copies the new bitstream and `ps7_init.tcl` into `fpga/out/` after every
+build. (The XSA is only written by `build.tcl`; the loader does not need it.)
+
 ## Firmware engineer workflow
 
 Requirements: a RISC-V GCC (`riscv-none-elf-` or `riscv64-linux-gnu-`), `make`,

@@ -239,6 +239,43 @@ module tb_axi_loader;
     endtask
 
     // ---------------------------------------------------------------------
+    // Register-region addresses outside 0x20000-0x2001F must read 0 and
+    // ignore writes.  Before the decode fix the 8-word block repeated every
+    // 32 bytes, so e.g. a write to 0x20024 changed RUN.  Run with RUN = 0.
+    // ---------------------------------------------------------------------
+    task unmapped_regs;
+        reg [31:0] unmapped [0:9];
+        integer k, bad_rd, bad_run;
+        begin
+            $display("--- unmapped register addresses ---");
+            unmapped[0] = 32'h20014;  unmapped[1] = 32'h2001C;   // gaps in the block
+            unmapped[2] = 32'h20020;  unmapped[3] = 32'h20024;   // first repeat (ID, CTRL)
+            unmapped[4] = 32'h20028;  unmapped[5] = 32'h21004;   // STATUS / CTRL alias
+            unmapped[6] = 32'h30004;  unmapped[7] = 32'h3FFE0;   // ID alias
+            unmapped[8] = 32'h3FFE4;  unmapped[9] = 32'h3FFFC;   // top of the region
+            bad_rd = 0; bad_run = 0;
+            for (k = 0; k < 10; k = k + 1) begin
+                axi_read(unmapped[k], rd);
+                if (rd !== 0) begin
+                    bad_rd = bad_rd + 1;
+                    $display("    read  %h = %h (expected 0)", unmapped[k], rd);
+                end
+                axi_write(unmapped[k], 32'hFFFF_FFFF, 4'hF);
+                repeat (2) @(posedge clk);
+                if (run !== 1'b0 || core_resetn !== 1'b0) begin
+                    bad_run = bad_run + 1;
+                    $display("    write %h changed RUN to %b", unmapped[k], run);
+                    axi_write(32'h20004, 0, 4'hF);           // put RUN back
+                end
+            end
+            check(bad_rd  == 0, "unmapped register addresses read 0");
+            check(bad_run == 0, "writes to unmapped register addresses leave RUN alone");
+            axi_read(32'h20000, rd);
+            check(rd == 32'h4D435031, "ID still reads MCP1 after unmapped writes");
+        end
+    endtask
+
+    // ---------------------------------------------------------------------
     // Test sequence
     // ---------------------------------------------------------------------
     initial begin
@@ -270,6 +307,8 @@ module tb_axi_loader;
         axi_read(32'h20010, rd);
         check(rd == 65536, "DSRAM size register = 65536");
         check(core_resetn == 0 && trap == 0, "cores held in reset after power-up");
+
+        unmapped_regs();
 
         load_and_run(1);
         load_and_run(2);   // second load while the first program is still running
